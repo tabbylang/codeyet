@@ -1,0 +1,272 @@
+// explorer.tb — 文件树：扁平 listbox + 缩进 + 展开状态
+
+use gui
+
+var int LB = 0
+var int ICON_DIR = 0
+var int ICON_FILE = 0
+var string ROOT = ``
+var list ROW_PATH = list_new()
+var list ROW_KIND = list_new()
+var list ROW_DEPTH = list_new()
+var dict EXPANDED = dict_new()
+var string H_CHANGE = ``
+var string H_SUBMIT = ``
+
+function solid(r, g, b) :
+{
+    var stream px = stream_new()
+    for (var int i = 0; i < 144; i = i + 1)
+    {
+        stream_push(px, r)
+        stream_push(px, g)
+        stream_push(px, b)
+        stream_push(px, 255)
+    }
+    return px
+}
+
+function init(parent, on_change, on_submit) :
+{
+    H_CHANGE = on_change
+    H_SUBMIT = on_submit
+    ICON_DIR = gui.image_rgba(12, 12, solid(224, 164, 60))
+    ICON_FILE = gui.image_rgba(12, 12, solid(120, 132, 148))
+    LB = gui.listbox(parent, height: 32, width: 36, icon_size: 12,
+                     command: H_CHANGE, on_submit: H_SUBMIT)
+    gui.pack(LB, fill: `both`, expand: true)
+}
+
+function lb() :
+{
+    return LB
+}
+
+function root() :
+{
+    return ROOT
+}
+
+function open_root(path) :
+{
+    ROOT = path
+    EXPANDED = dict_new()
+    dict_set(EXPANDED, path, 1)
+    build()
+}
+
+function refresh() :
+{
+    if (ROOT != `` && dir_exists(ROOT)) {
+        build()
+    }
+}
+
+function basename(p) :
+{
+    var list parts = str_split(p, `/`)
+    return to_string(list_get(parts, list_size(parts) - 1))
+}
+
+function parent_of(p) :
+{
+    var int last = -1
+    for (var int i = 0; i < str_len(p); i = i + 1)
+    {
+        if (str_char_at(p, i) == `/`) {
+            last = i
+        }
+    }
+    if (last < 0) {
+        return ``
+    }
+    return str_sub(p, 0, last)
+}
+
+function relpath(p) :
+{
+    if (ROOT != `` && str_find(p, ROOT) == 0) {
+        return str_sub(p, str_len(ROOT) + 1, str_len(p))
+    }
+    return p
+}
+
+function item_path(idx) :
+{
+    var any p = list_get(ROW_PATH, idx)
+    if (type_of(p) == `notfound`) {
+        return ``
+    }
+    return to_string(p)
+}
+
+function item_kind(idx) :
+{
+    var any p = list_get(ROW_KIND, idx)
+    if (type_of(p) == `notfound`) {
+        return ``
+    }
+    return to_string(p)
+}
+
+function selected_idx() :
+{
+    var list sel = gui.listbox_selection(LB)
+    if (list_size(sel) > 0) {
+        return to_int(list_get(sel, 0))
+    }
+    return -1
+}
+
+function selected_path() :
+{
+    return item_path(selected_idx())
+}
+
+function toggle(idx) :
+{
+    var string p = item_path(idx)
+    if (p == `` || p == ROOT || item_kind(idx) != `dir`) {
+        return 0
+    }
+    var any on = dict_get(EXPANDED, p)
+    if (type_of(on) == `notfound`) {
+        dict_set(EXPANDED, p, 1)
+    } else {
+        dict_remove(EXPANDED, p)
+    }
+    build()
+    return 1
+}
+
+function sort_ci(l) :
+{
+    for (var int i = 1; i < list_size(l); i = i + 1)
+    {
+        for (var int j = i; j > 0; j = j - 1)
+        {
+            var string a = str_upper(to_string(list_get(l, j - 1)))
+            var string b = str_upper(to_string(list_get(l, j)))
+            if (a <= b) {
+                break
+            }
+            var string av = to_string(list_get(l, j - 1))
+            var string bv = to_string(list_get(l, j))
+            list_set(l, j - 1, bv)
+            list_set(l, j, av)
+        }
+    }
+}
+
+function ls_sorted(p) :
+{
+    var list out = list_new()
+    var string raw = dir_list(p)
+    if (raw == ``) {
+        return out
+    }
+    var list dirs = list_new()
+    var list files = list_new()
+    for each (n in str_split(raw, `,`))
+    {
+        var string name = to_string(n)
+        if (name == ``) {
+            continue
+        }
+        var string full = p + `/` + name
+        if (dir_exists(full)) {
+            list_push(dirs, full)
+        } else {
+            list_push(files, full)
+        }
+    }
+    sort_ci(dirs)
+    sort_ci(files)
+    for each (d in dirs) {
+        list_push(out, d)
+    }
+    for each (f in files) {
+        list_push(out, f)
+    }
+    return out
+}
+
+function build() :
+{
+    ROW_PATH = list_new()
+    ROW_KIND = list_new()
+    ROW_DEPTH = list_new()
+    var list labels = list_new()
+    var list icons = list_new()
+    walk(ROOT, basename(ROOT), 0, labels, icons)
+    gui.listbox_set(LB, labels, null, null, icons)
+}
+
+function walk(p, name, depth, labels, icons) :
+{
+    var bool isdir = dir_exists(p)
+    var string indent = ``
+    for (var int i = 0; i < depth; i = i + 1) {
+        indent = indent + `  `
+    }
+    var string label = indent
+    var int icon = ICON_FILE
+    if (isdir) {
+        icon = ICON_DIR
+        if (depth > 0) {
+            if (dict_has(EXPANDED, p)) {
+                label = label + `v `
+            } else {
+                label = label + `> `
+            }
+        }
+        label = label + name + `/`
+    } else {
+        label = label + `  ` + name
+    }
+    var string kind = `file`
+    if (isdir) {
+        kind = `dir`
+    }
+    list_push(labels, label)
+    list_push(icons, icon)
+    list_push(ROW_PATH, p)
+    list_push(ROW_KIND, kind)
+    list_push(ROW_DEPTH, depth)
+    if (!isdir) {
+        return 0
+    }
+    if (depth > 0 && !dict_has(EXPANDED, p)) {
+        return 0
+    }
+    for each (k in ls_sorted(p))
+    {
+        var string kp = to_string(k)
+        walk(kp, basename(kp), depth + 1, labels, icons)
+    }
+}
+
+function walk_files(limit) :
+{
+    var list out = list_new()
+    if (ROOT != `` && dir_exists(ROOT)) {
+        walkf(ROOT, out, limit)
+    }
+    return out
+}
+
+function walkf(p, out, limit) :
+{
+    for each (k in ls_sorted(p))
+    {
+        if (list_size(out) >= limit) {
+            break
+        }
+        var string kp = to_string(k)
+        if (dir_exists(kp)) {
+            walkf(kp, out, limit)
+        } else {
+            list_push(out, kp)
+        }
+    }
+}

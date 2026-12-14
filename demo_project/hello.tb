@@ -1,0 +1,23 @@
+// hello.tb — Tabby 示例：语法高亮测试（关键字/字符串/注释/数字）
+
+plugin_load(`json`)
+
+var list items = list_new()
+for (var int i = 0; i < 5; i = i + 1)
+{
+    list_push(items, `item ` + to_string(i))
+}
+
+function greet(name) :
+{
+    print(`hello, ` + name + `!`)
+    if (name == `tabby`) {
+        print(`${1 + 2 * 3}`)
+    }
+    return 0
+}
+
+var any d = json_parse(`{"a": [1, 2, 3], "b": "hello", "c": true}`)
+print(json_stringify(d))
+
+greet(`tabby`)

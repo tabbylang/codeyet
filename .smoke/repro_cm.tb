@@ -1,0 +1,98 @@
+// 验证右键菜单链路：context 处理函数里 act_at -> 嵌套 update() 让选中落地 -> menu_post
+// -> 键盘选单项 -> 项 command 被调用。tabs 同理。offscreen 走自绘菜单，注入可控。
+use gui
+
+var int lb = 0
+var int tabs = 0
+var int popm = 0
+
+function lb_change(ev) :
+{
+    print(`LB change arg=${dict_get(ev, \`arg\`)}`)
+    return 0
+}
+
+function tab_change(ev) :
+{
+    print(`TABS change arg=` + to_string(dict_get(ev, `arg`)) + ` value=` + to_string(gui.get_value(tabs)))
+    return 0
+}
+
+function on_item(ev) :
+{
+    print(`MENU item fired, id=${dict_get(ev, \`item\`)}`)
+    return 0
+}
+
+function lb_ctx(ev) :
+{
+    print(`LB context at x=${dict_get(ev, \`x\`)} y=${dict_get(ev, \`y\`)}`)
+    try {
+        gui.act_at(lb, `click`, to_int(dict_get(ev, `x`)), to_int(dict_get(ev, `y`)))
+        gui.update()
+    } catch (e) {
+        print(`LB act_at failed`)
+    }
+    var list sel = gui.listbox_selection(lb)
+    if (list_size(sel) > 0) {
+        print(`LB selection now: sel0=${to_string(list_get(sel, 0))}`)
+    } else {
+        print(`LB selection now: EMPTY`)
+    }
+    gui.menu_post(popm, to_int(gui.get(lb, `x`)) + to_int(dict_get(ev, `x`)),
+                 to_int(gui.get(lb, `y`)) + to_int(dict_get(ev, `y`)))
+    return 0
+}
+
+function tabs_ctx(ev) :
+{
+    print(`TABS context at x=${dict_get(ev, \`x\`)} y=${dict_get(ev, \`y\`)}`)
+    try {
+        gui.act_at(tabs, `click`, to_int(dict_get(ev, `x`)), to_int(dict_get(ev, `y`)))
+        gui.update()
+    } catch (e) {
+        print(`TABS act_at failed`)
+    }
+    print(`TABS value now=${gui.get_value(tabs)}`)
+    return 0
+}
+
+var int w = gui.window(`cm`, 500, 400)
+var list rows = list_new()
+list_push(rows, `row0`)
+list_push(rows, `row1`)
+list_push(rows, `row2`)
+lb = gui.listbox(w, items: rows, height: 5, command: `lb_change`)
+gui.pack(lb, fill: `both`)
+gui.on(lb, `context`, `lb_ctx`)
+var int col = gui.frame(w)
+gui.pack(col, fill: `both`, expand: true)
+tabs = gui.tabs(col, command: `tab_change`)
+gui.tab_add(tabs, `tabA`)
+gui.tab_add(tabs, `tabB`)
+gui.pack(tabs, fill: `both`)
+gui.on(tabs, `context`, `tabs_ctx`)
+popm = gui.popup_menu(w)
+gui.menu_item(popm, `alpha`, command: `on_item`)
+gui.menu_item(popm, `beta`, command: `on_item`)
+gui.update()
+
+// 1) 右键第 3 行 -> 期望：context 到达、act_at 把选中打到行 2、菜单弹出、键盘选中项并触发 command
+var int rowh = to_int(gui.get(lb, `row_height`))
+print(`rowh=` + to_string(rowh) + ` lb=` + to_string(gui.get(lb, `x`)) + `,` + to_string(gui.get(lb, `y`)))
+gui.inject(w, `click`, to_int(gui.get(lb, `x`)) + 30, to_int(gui.get(lb, `y`)) + rowh * 2 + rowh / 2, ``, 3)
+gui.update()
+gui.inject_key(w, `Down`)
+gui.update()
+gui.inject_key(w, `Return`)
+gui.update()
+
+// 2) tabs：先把当前标签设为 1（set_value 不发事件），再右键点 tabA -> change 应报 value=0
+gui.set_value(tabs, 1)
+gui.update()
+var int tx = to_int(gui.get(tabs, `x`))
+var int ty = to_int(gui.get(tabs, `y`))
+print(`tabs=` + to_string(tx) + `,` + to_string(ty) + ` h=` + to_string(gui.get(tabs, `h`)))
+gui.inject(w, `click`, tx + 40, ty + 8, ``, 3)
+gui.update()
+print(`DONE`)

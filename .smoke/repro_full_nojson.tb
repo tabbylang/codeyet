@@ -1,0 +1,56 @@
+// 无 json 插件、无 every 定时器，其余同 main：定位退出挂起原因
+use gui
+
+var int win = 0
+var int STATUS = 0
+var int stl = 0
+var int str_ = 0
+var int sbar = 0
+var int panel = 0
+var int col = 0
+var int nb = 0
+
+function noop(ev) :
+{
+    return 0
+}
+
+win = gui.window(`repro full`, 1100, 720)
+
+STATUS = gui.frame(win)
+stl = gui.label(STATUS, `x`)
+str_ = gui.label(STATUS, `y`)
+gui.pack(STATUS, side: `bottom`, fill: `x`)
+
+panel = gui.frame(win)
+gui.pack(panel, side: `bottom`, fill: `x`)
+
+sbar = gui.frame(win)
+gui.pack(sbar, side: `left`, fill: `y`)
+
+col = gui.frame(win)
+nb = gui.tabs(col, command: `noop`)
+gui.pack(nb, fill: `both`, expand: true)
+
+var int p1 = gui.tab_add(nb, `tabA`)
+var int t1 = gui.textarea(p1, text: `hello\nworld`, width: 60, height: 20, wrap: `none`)
+gui.pack(t1, fill: `both`, expand: true)
+var int tid = gui.text_tag(t1, 0, 5, fg: `#f00`)
+
+var int lb = gui.listbox(sbar, height: 30, width: 34, command: `noop`, on_submit: `noop`)
+gui.pack(lb, fill: `both`, expand: true)
+var list names = list_new()
+list_push(names, `item 1`)
+gui.listbox_set(lb, names)
+
+var int combo = gui.combobox(panel, values: null, editable: true, width: 70, command: `noop`, on_submit: `noop`)
+gui.pack(combo, side: `bottom`, fill: `x`)
+
+var int m = gui.menu(win, `File`)
+gui.menu_item(m, `Item`, command: `noop`)
+
+gui.on(win, `key`, `noop`)
+gui.on(win, `file_dialog`, `noop`)
+
+gui.update()
+print(`SNAP OK`)

@@ -1,0 +1,6 @@
+{
+  "name": "demo",
+  "items": [1, 2, 3],
+  "ok": true,
+  "note": "JSON 无高亮也可读"
+}

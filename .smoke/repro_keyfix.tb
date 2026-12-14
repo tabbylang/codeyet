@@ -1,0 +1,26 @@
+// 验证修好的 on_key 逻辑：Ctrl+S 注入 → 处理函数真的执行
+use gui
+
+var int win = 0
+
+function onk(ev) :
+{
+    var int mods = to_int(dict_get(ev, `mods`))
+    var string k = to_string(dict_get(ev, `key`))
+    if (k == ``) {
+        return 0
+    }
+    var bool ctrl = bit_and(mods, 0xC0) != 0
+    if (ctrl && k == `S`) {
+        print(`CTRL+S OK`)
+        return 0
+    }
+    print(`other: ${k} mods=${mods}`)
+    return 0
+}
+
+win = gui.window(`keyfix`, 300, 200)
+gui.on(win, `key`, `onk`)
+gui.inject_key(win, `S`, `ctrl`)
+gui.update()
+print(`KEYFIX OK`)

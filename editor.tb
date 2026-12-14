@@ -1,0 +1,496 @@
+// editor.tb — 多标签编辑器：tabs + textarea + 可见区语法高亮
+
+use gui
+
+var int NB = 0
+var list T_PATH = list_new()
+var list T_PAGE = list_new()
+var list T_TEXT = list_new()
+var list T_LANG = list_new()
+var list T_TAGS = list_new()
+var list T_TOP = list_new()
+var int ACTIVE = -1
+var string H_CHANGE = ``
+var string H_SELECT = ``
+
+var dict KW_TBBY = dict_new()
+var dict KW_C = dict_new()
+var dict KW_JS = dict_new()
+var dict KW_PY = dict_new()
+
+var string C_KW = `#569cd6`
+var string C_STR = `#ce9178`
+var string C_COM = `#7d7d7d`
+var string C_NUM = `#b5cea8`
+
+function kw_add(d, s) :
+{
+    for each (w in str_split(s, ` `))
+    {
+        dict_set(d, w, 1)
+    }
+}
+
+function init(nb, on_change, on_select) :
+{
+    NB = nb
+    H_CHANGE = on_change
+    H_SELECT = on_select
+    kw_add(KW_TBBY, `use function return if while for each var const dict list set print input await emit event plugin_load true false null and or not is throw try catch finally succeed fail break continue`)
+    kw_add(KW_C, `int char void float double long short unsigned signed struct typedef static const return if else while for switch case break continue define ifdef endif sizeof NULL`)
+    kw_add(KW_JS, `function return if else while for var let const class new this import export from default true false null undefined typeof instanceof delete void yield async await try catch throw switch case break continue`)
+    kw_add(KW_PY, `def return if elif else while for import from class lambda try except finally raise with as pass break continue global nonlocal None True False and or not in is`)
+}
+
+function tabs_h() :
+{
+    return NB
+}
+
+function basename(p) :
+{
+    var list parts = str_split(p, `/`)
+    return to_string(list_get(parts, list_size(parts) - 1))
+}
+
+function lang_of(path) :
+{
+    var string b = str_lower(basename(path))
+    var int dot = -1
+    for (var int i = 0; i < str_len(b); i = i + 1)
+    {
+        if (str_char_at(b, i) == `.`) {
+            dot = i
+        }
+    }
+    if (dot < 0) {
+        return ``
+    }
+    var string ext = str_sub(b, dot + 1, str_len(b))
+    if (ext == `tb`) {
+        return `tbby`
+    }
+    if (ext == `c` || ext == `h` || ext == `cpp` || ext == `hpp` || ext == `rs` || ext == `go` || ext == `java`) {
+        return `c`
+    }
+    if (ext == `js` || ext == `ts`) {
+        return `js`
+    }
+    if (ext == `py`) {
+        return `py`
+    }
+    return ``
+}
+
+function tab_of(path) :
+{
+    var int i = 0
+    while (i < list_size(T_PATH))
+    {
+        if (to_string(list_get(T_PATH, i)) == path) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+function open_file(path) :
+{
+    if (path == `` || !file_exists(path)) {
+        return 0
+    }
+    var int i = tab_of(path)
+    if (i >= 0) {
+        gui.tab_select(NB, i)
+        switch_to(i)
+        return 1
+    }
+    var int page = gui.tab_add(NB, basename(path))
+    var int t = gui.textarea(page, text: file_read(path), width: 80, height: 24,
+                             wrap: `none`, on_change: H_CHANGE)
+    gui.on(t, `select`, H_SELECT)
+    gui.pack(t, fill: `both`, expand: true)
+    list_push(T_PATH, path)
+    list_push(T_PAGE, page)
+    list_push(T_TEXT, t)
+    list_push(T_LANG, lang_of(path))
+    list_push(T_TAGS, list_new())
+    list_push(T_TOP, -1)
+    ACTIVE = list_size(T_PATH) - 1
+    gui.tab_select(NB, ACTIVE)
+    rehighlight()
+    return 1
+}
+
+function switch_to(idx) :
+{
+    if (idx < 0 || idx >= list_size(T_PATH)) {
+        return 0
+    }
+    ACTIVE = idx
+    rehighlight()
+    return 1
+}
+
+function active_idx() :
+{
+    return ACTIVE
+}
+
+function active_text() :
+{
+    if (ACTIVE < 0) {
+        return 0
+    }
+    return to_int(list_get(T_TEXT, ACTIVE))
+}
+
+function active_path() :
+{
+    if (ACTIVE < 0) {
+        return ``
+    }
+    return to_string(list_get(T_PATH, ACTIVE))
+}
+
+function active_lang() :
+{
+    if (ACTIVE < 0) {
+        return ``
+    }
+    return to_string(list_get(T_LANG, ACTIVE))
+}
+
+function active_modified() :
+{
+    var int t = active_text()
+    if (t == 0) {
+        return 0
+    }
+    if (to_bool(gui.get(t, `modified`))) {
+        return 1
+    }
+    return 0
+}
+
+// caret position of the active editor as a [line, col] list (empty if none)
+function cursor_pos() :
+{
+    var int t = active_text()
+    if (t == 0) {
+        return list_new()
+    }
+    return gui.text_linecol(t, to_int(gui.get(t, `caret`)))
+}
+
+function save_active() :
+{
+    var int t = active_text()
+    var string path = active_path()
+    if (t == 0 || path == ``) {
+        return 0
+    }
+    file_write(path, gui.text(t))
+    gui.config(t, `modified`, false)
+    rehighlight()
+    return 1
+}
+
+function save_as(path) :
+{
+    var int t = active_text()
+    if (t == 0 || path == ``) {
+        return 0
+    }
+    file_write(path, gui.text(t))
+    gui.config(t, `modified`, false)
+    list_set(T_PATH, ACTIVE, path)
+    list_set(T_LANG, ACTIVE, lang_of(path))
+    gui.set_text(list_get(T_PAGE, ACTIVE), basename(path))
+    rehighlight()
+    return 1
+}
+
+function close_tab(idx) :
+{
+    var any p = list_get(T_PATH, idx)
+    if (type_of(p) == `notfound`) {
+        return 0
+    }
+    gui.destroy(list_get(T_PAGE, idx))
+    list_remove(T_PATH, idx)
+    list_remove(T_PAGE, idx)
+    list_remove(T_TEXT, idx)
+    list_remove(T_LANG, idx)
+    list_remove(T_TAGS, idx)
+    list_remove(T_TOP, idx)
+    return 1
+}
+
+function fix_active() :
+{
+    if (ACTIVE >= list_size(T_PATH)) {
+        ACTIVE = list_size(T_PATH) - 1
+    }
+    if (ACTIVE >= 0) {
+        gui.tab_select(NB, ACTIVE)
+        rehighlight()
+    }
+    return 0
+}
+
+function close_active() :
+{
+    if (ACTIVE < 0) {
+        return 0
+    }
+    close_tab(ACTIVE)
+    fix_active()
+    return 1
+}
+
+// close every tab but `keep` (keep may be any valid index; -1 closes all)
+function close_others(keep) :
+{
+    for (var int i = list_size(T_PATH) - 1; i >= 0; i = i - 1)
+    {
+        if (i != keep) {
+            close_tab(i)
+        }
+    }
+    if (keep < 0) {
+        keep = -1
+    }
+    if (keep >= list_size(T_PATH)) {
+        keep = list_size(T_PATH) - 1
+    }
+    ACTIVE = keep
+    if (ACTIVE >= 0) {
+        gui.tab_select(NB, ACTIVE)
+        rehighlight()
+    }
+    return 1
+}
+
+// close the tab for `path` if it is open (used when the file is deleted)
+function close_path(path) :
+{
+    var int i = tab_of(path)
+    if (i < 0) {
+        return 0
+    }
+    close_tab(i)
+    fix_active()
+    return 1
+}
+
+function edit_active(action) :
+{
+    var int t = active_text()
+    if (t == 0) {
+        return 0
+    }
+    gui.edit(t, action)
+    return 1
+}
+
+// jump the caret to the first occurrence of q; returns 1 when found
+function find_jump(q) :
+{
+    var int t = active_text()
+    if (t == 0 || q == ``) {
+        return 0
+    }
+    var int at = str_find(gui.text(t), q)
+    if (at < 0) {
+        return 0
+    }
+    var int by = str_byte_len(str_sub(gui.text(t), 0, at))
+    gui.text_see(t, by)
+    gui.select(t, by, by + str_byte_len(q))
+    rehighlight()
+    return 1
+}
+
+// ---- syntax highlight (visible lines only) ----------------------------------
+
+function pal() :
+{
+    var any th = gui.theme()
+    if (to_bool(dict_get(th, `dark`))) {
+        C_KW = `#569cd6`
+        C_STR = `#ce9178`
+        C_COM = `#7d7d7d`
+        C_NUM = `#b5cea8`
+    } else {
+        C_KW = `#0000ff`
+        C_STR = `#a31515`
+        C_COM = `#008000`
+        C_NUM = `#098658`
+    }
+}
+
+function kw_table(lang) :
+{
+    if (lang == `tbby`) {
+        return KW_TBBY
+    }
+    if (lang == `c`) {
+        return KW_C
+    }
+    if (lang == `js`) {
+        return KW_JS
+    }
+    if (lang == `py`) {
+        return KW_PY
+    }
+    return null
+}
+
+function cp2b(s, cp) :
+{
+    return str_byte_len(str_sub(s, 0, cp))
+}
+
+function is_wordc(c) :
+{
+    return (c >= `a` && c <= `z`) || (c >= `A` && c <= `Z`) || c == `_` || (c >= `0` && c <= `9`)
+}
+
+function all_digits(w) :
+{
+    for each (c in str_split(w, ``))
+    {
+        if (!(c >= `0` && c <= `9`)) {
+            return 0
+        }
+    }
+    return 1
+}
+
+function rehighlight() :
+{
+    var int t = active_text()
+    if (t == 0) {
+        return 0
+    }
+    pal()
+    var any tags = list_get(T_TAGS, ACTIVE)
+    for each (tid in tags)
+    {
+        gui.text_tag_remove(t, to_int(tid))
+    }
+    list_clear(tags)
+    var int top = to_int(gui.get(t, `top_line`))
+    var int rows = to_int(gui.get(t, `view_rows`))
+    if (rows > 120) {
+        rows = 120
+    }
+    if (rows < 0) {
+        rows = 0
+    }
+    var string lang = to_string(list_get(T_LANG, ACTIVE))
+    var int lc = to_int(gui.line_count(t))
+    list_set(T_TOP, ACTIVE, top)
+    var int k = top
+    while (k < top + rows && k < lc)
+    {
+        hl_line(t, lang, k, tags)
+        k = k + 1
+    }
+    return 0
+}
+
+function hl_line(t, lang, line, tags) :
+{
+    var string s = gui.text_line(t, line)
+    if (type_of(s) == `notfound`) {
+        return 0
+    }
+    var int base = to_int(gui.text_index(t, line))
+    var dict KW = kw_table(lang)
+    var int n = str_len(s)
+    var int line_end = base + str_byte_len(s)
+    var int i = 0
+    var int by = base
+    var string word = ``
+    var int wstart = base
+    while (i < n)
+    {
+        var string c = str_char_at(s, i)
+        var int cb = str_byte_len(c)
+        if (c == `/` && i + 1 < n && str_char_at(s, i + 1) == `/`) {
+            flush_word(t, KW, word, wstart, by)
+            gui.text_tag(t, by, line_end, fg: C_COM)
+            return 0
+        }
+        if (c == `#` && lang == `py`) {
+            flush_word(t, KW, word, wstart, by)
+            gui.text_tag(t, by, line_end, fg: C_COM)
+            return 0
+        }
+        if (c == `"` || c == `'` || c == chr(96)) {
+            flush_word(t, KW, word, wstart, by)
+            var int j = i + 1
+            while (j < n && str_char_at(s, j) != c) {
+                j = j + 1
+            }
+            var int e = j
+            if (j >= n) {
+                e = n - 1
+            }
+            gui.text_tag(t, by, base + cp2b(s, e + 1), fg: C_STR)
+            by = base + cp2b(s, e + 1)
+            i = e + 1
+            word = ``
+            continue
+        }
+        if (is_wordc(c)) {
+            if (word == ``) {
+                wstart = by
+            }
+            word = word + c
+            by = by + cb
+            i = i + 1
+            continue
+        }
+        flush_word(t, KW, word, wstart, by)
+        word = ``
+        by = by + cb
+        i = i + 1
+    }
+    flush_word(t, KW, word, wstart, by)
+    return 0
+}
+
+function flush_word(t, KW, word, wstart, wend) :
+{
+    if (word == `` || wend <= wstart) {
+        return 0
+    }
+    if (KW != null && dict_has(KW, word)) {
+        gui.text_tag(t, wstart, wend, fg: C_KW)
+        return 1
+    }
+    if (all_digits(word)) {
+        gui.text_tag(t, wstart, wend, fg: C_NUM)
+    }
+    return 1
+}
+
+// called from main's idle tick: re-tag only when the view scrolled
+function idle() :
+{
+    if (gui.window_count() == 0) {
+        return 0
+    }
+    var int t = active_text()
+    if (t == 0) {
+        return 0
+    }
+    if (to_int(gui.get(t, `top_line`)) != to_int(list_get(T_TOP, ACTIVE))) {
+        rehighlight()
+    }
+    return 0
+}

@@ -1,0 +1,282 @@
+// diffmod.tb — 逐行对比（LCS）+ 并排视图（主标签组里的一个标签页）
+
+use gui
+
+var int NB = 0
+var string SLOT1 = ``
+var string SLOT2 = ``
+
+var string BG_ADD_D = `#1f4a2b`
+var string BG_DEL_D = `#5a2b2b`
+var string BG_ADD_L = `#d7f2d8`
+var string BG_DEL_L = `#fbd0d0`
+var string BG_ADD = `#d7f2d8`
+var string BG_DEL = `#fbd0d0`
+
+function init(nb) :
+{
+    NB = nb
+}
+
+function set_slot(n, path) :
+{
+    if (n == 1) {
+        SLOT1 = path
+    }
+    if (n == 2) {
+        SLOT2 = path
+    }
+}
+
+function slot_ready() :
+{
+    if (SLOT1 == `` || SLOT2 == `` || !file_exists(SLOT1) || !file_exists(SLOT2)) {
+        return 0
+    }
+    return 1
+}
+
+function basename(p) :
+{
+    var list parts = str_split(p, `/`)
+    return to_string(list_get(parts, list_size(parts) - 1))
+}
+
+function pad(n, w) :
+{
+    var string s = to_string(n)
+    while (str_len(s) < w) {
+        s = ` ` + s
+    }
+    return s
+}
+
+// ops codes: 0 equal pair, 1 delete (left only), 2 add (right only)
+function open_diff() :
+{
+    if (!slot_ready()) {
+        return 0
+    }
+    var any th = gui.theme()
+    if (to_bool(dict_get(th, `dark`))) {
+        BG_ADD = BG_ADD_D
+        BG_DEL = BG_DEL_D
+    } else {
+        BG_ADD = BG_ADD_L
+        BG_DEL = BG_DEL_L
+    }
+    var list a = file_lines(SLOT1)
+    var list b = file_lines(SLOT2)
+    var int n = list_size(a)
+    var int m = list_size(b)
+    var int p = 0
+    while (p < n && p < m && to_string(list_get(a, p)) == to_string(list_get(b, p))) {
+        p = p + 1
+    }
+    var int s = 0
+    while (s < n - p && s < m - p && to_string(list_get(a, n - 1 - s)) == to_string(list_get(b, m - 1 - s))) {
+        s = s + 1
+    }
+    var int an = n - p - s
+    var int bn = m - p - s
+    // middle region as three parallel lists (op, a-line-index, b-line-index)
+    var list mops = list_new()
+    var list mai = list_new()
+    var list mbi = list_new()
+    if (an > 0 || bn > 0) {
+        if (an > 500 || bn > 500) {
+            for (var int i = 0; i < an; i = i + 1)
+            {
+                list_push(mops, 1)
+                list_push(mai, p + i)
+                list_push(mbi, -1)
+            }
+            for (var int k = 0; k < bn; k = k + 1)
+            {
+                list_push(mops, 2)
+                list_push(mai, -1)
+                list_push(mbi, p + k)
+            }
+        } else {
+            lcs_middle(a, b, p, an, bn, mops, mai, mbi)
+        }
+    }
+    var list ops = list_new()
+    var list aidx = list_new()
+    var list bidx = list_new()
+    for (var int i = 0; i < p; i = i + 1)
+    {
+        list_push(ops, 0)
+        list_push(aidx, i)
+        list_push(bidx, i)
+    }
+    var int mm = list_size(mops)
+    for (var int k = 0; k < mm; k = k + 1)
+    {
+        list_push(ops, list_get(mops, k))
+        list_push(aidx, list_get(mai, k))
+        list_push(bidx, list_get(mbi, k))
+    }
+    for (var int k = 0; k < s; k = k + 1)
+    {
+        list_push(ops, 0)
+        list_push(aidx, n - s + k)
+        list_push(bidx, m - s + k)
+    }
+    // build side texts + per-row byte starts
+    var list rA = list_new()
+    var list rB = list_new()
+    var string textA = ``
+    var string textB = ``
+    var int rows = list_size(ops)
+    for (var int k = 0; k < rows; k = k + 1)
+    {
+        var int ai = to_int(list_get(aidx, k))
+        var int bi = to_int(list_get(bidx, k))
+        var string la = ``
+        var string lb = ``
+        var int lan = 0
+        var int lbn = 0
+        if (ai >= 0) {
+            la = to_string(list_get(a, ai))
+            lan = ai + 1
+        }
+        if (bi >= 0) {
+            lb = to_string(list_get(b, bi))
+            lbn = bi + 1
+        }
+        list_push(rA, str_byte_len(textA))
+        list_push(rB, str_byte_len(textB))
+        if (textA != ``) {
+            textA = textA + `\n`
+        }
+        if (textB != ``) {
+            textB = textB + `\n`
+        }
+        var string ga = pad(lan, 4)
+        var string gb = pad(lbn, 4)
+        if (ai < 0) {
+            ga = `    `
+        }
+        if (bi < 0) {
+            gb = `    `
+        }
+        textA = textA + ga + ` | ` + la
+        textB = textB + gb + ` | ` + lb
+    }
+    var string title = basename(SLOT1) + ` ↔ ` + basename(SLOT2)
+    var int page = gui.tab_add(NB, title)
+    var int tA = gui.textarea(page, text: textA, width: 50, height: 20, wrap: `none`, readonly: true)
+    var int tB = gui.textarea(page, text: textB, width: 50, height: 20, wrap: `none`, readonly: true)
+    gui.grid(tA, row: 0, column: 0, sticky: `nsew`)
+    gui.grid(tB, row: 0, column: 1, sticky: `nsew`)
+    gui.grid_config(page, column: 0, weight: 1)
+    gui.grid_config(page, column: 1, weight: 1)
+    gui.grid_config(page, row: 0, weight: 1)
+    var list pages = gui.tab_pages(NB)
+    gui.tab_select(NB, list_size(pages) - 1)
+    paint_rows(tA, rA, ops, 1, textA)
+    paint_rows(tB, rB, ops, 2, textB)
+    return 1
+}
+
+// tag rows whose op equals `want` (1 = left side deleted, 2 = right side added)
+function paint_rows(t, starts, ops, want, text) :
+{
+    for (var int k = 0; k < list_size(starts); k = k + 1)
+    {
+        if (to_int(list_get(ops, k)) != want) {
+            continue
+        }
+        var int st = to_int(list_get(starts, k))
+        var int en = str_byte_len(text)
+        if (k + 1 < list_size(starts)) {
+            en = to_int(list_get(starts, k + 1)) - 1
+        }
+        if (want == 1) {
+            gui.text_tag(t, st, en, bg: BG_DEL)
+        } else {
+            gui.text_tag(t, st, en, bg: BG_ADD)
+        }
+    }
+    return 1
+}
+
+// standard LCS DP on the middle region; appends ops/ai/bi in order
+function lcs_middle(a, b, p, an, bn, ops, ai, bi) :
+{
+    // dp[i][j] = LCS length of a[p+i..p+an-1] vs b[p+j..p+bn-1]
+    var list dp = list_new()
+    for (var int i = 0; i <= an; i = i + 1)
+    {
+        var list row = list_new()
+        for (var int k = 0; k <= bn; k = k + 1) {
+            list_push(row, 0)
+        }
+        list_push(dp, row)
+    }
+    for (var int i = an - 1; i >= 0; i = i - 1)
+    {
+        var string ca = to_string(list_get(a, p + i))
+        var any next = list_get(dp, i + 1)
+        var any cur = list_get(dp, i)
+        for (var int k = bn - 1; k >= 0; k = k - 1)
+        {
+            var string cb = to_string(list_get(b, p + k))
+            var int v = 0
+            if (ca == cb) {
+                v = to_int(list_get(next, k + 1)) + 1
+            } else {
+                var int x = to_int(list_get(next, k))
+                var int y = to_int(list_get(cur, k + 1))
+                if (x > y) {
+                    v = x
+                } else {
+                    v = y
+                }
+            }
+            list_set(cur, k, v)
+        }
+    }
+    var int i = 0
+    var int j = 0
+    while (i < an && j < bn)
+    {
+        if (to_string(list_get(a, p + i)) == to_string(list_get(b, p + j))) {
+            list_push(ops, 0)
+            list_push(ai, p + i)
+            list_push(bi, p + j)
+            i = i + 1
+            j = j + 1
+            continue
+        }
+        var any nx = list_get(dp, i + 1)
+        var any cu = list_get(dp, i)
+        if (to_int(list_get(nx, j)) >= to_int(list_get(cu, j + 1))) {
+            list_push(ops, 1)
+            list_push(ai, p + i)
+            list_push(bi, -1)
+            i = i + 1
+            continue
+        }
+        list_push(ops, 2)
+        list_push(ai, -1)
+        list_push(bi, p + j)
+        j = j + 1
+    }
+    while (i < an)
+    {
+        list_push(ops, 1)
+        list_push(ai, p + i)
+        list_push(bi, -1)
+        i = i + 1
+    }
+    while (j < bn)
+    {
+        list_push(ops, 2)
+        list_push(ai, -1)
+        list_push(bi, p + j)
+        j = j + 1
+    }
+    return 1
+}

@@ -1,0 +1,15 @@
+// json 插件 + gui 窗口 + every 定时器：测退出
+use gui
+plugin_load(`json`)
+
+var int win = gui.window(`t2`, 300, 200)
+gui.every(100, `tick`)
+var any d = json_parse(`{"a":1}`)
+print(json_stringify(d))
+gui.update()
+print(`DONE`)
+
+function tick(ev) :
+{
+    return 0
+}

@@ -1,0 +1,11 @@
+use gui
+
+var int win = gui.window(`repro timer`, 400, 300)
+gui.every(100, `tick`)
+gui.update()
+print(`DONE`)
+
+function tick(ev) :
+{
+    return 0
+}

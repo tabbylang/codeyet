@@ -1,0 +1,9 @@
+// json 插件 + gui 窗口，无 every：测退出
+use gui
+plugin_load(`json`)
+
+var int win = gui.window(`t1`, 300, 200)
+var any d = json_parse(`{"a":1}`)
+print(json_stringify(d))
+gui.update()
+print(`DONE`)

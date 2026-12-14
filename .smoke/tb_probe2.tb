@@ -1,0 +1,12 @@
+use gui
+var int win = gui.window(`probe2`, 420, 300)
+var int nb = gui.tabs(win)
+gui.pack(nb, fill: `both`, expand: true)
+var int p1 = gui.tab_add(nb, `A`)
+gui.pack(gui.label(p1, `page A`))
+gui.update()
+print(`tabs w/h: ${gui.get(nb, \`w\`)}/${gui.get(nb, \`h\`)}`)
+print(`tabs value: ${gui.get_value(nb)} count: ${gui.get(nb, \`count\`)} page: ${gui.get(nb, \`page\`)}`)
+var any r = gui.act(nb, `select`, 0)
+print(`act ok`)
+gui.update()

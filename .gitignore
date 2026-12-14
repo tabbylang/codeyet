@@ -1,0 +1,6 @@
+.tbc/
+*.t
+out*.png
+dark.png
+light.png
+mf.png

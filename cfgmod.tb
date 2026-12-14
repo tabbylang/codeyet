@@ -1,0 +1,91 @@
+// cfgmod.tb — 配置与最近项目：~/.codeyet/config.json
+
+plugin_load(`json`)
+
+var dict CFG = dict_new()
+var string CFG_DIR = ``
+
+function home_dir() :
+{
+    var string h = env_get(`USERPROFILE`)
+    if (h == ``) {
+        h = env_get(`HOME`)
+    }
+    if (h == ``) {
+        h = dir_current()
+    }
+    return h
+}
+
+function load() :
+{
+    CFG_DIR = home_dir() + `/.codeyet`
+    dir_create(CFG_DIR)
+    var any d = json_parse(file_read(CFG_DIR + `/config.json`))
+    if (type_of(d) == `dict`) {
+        CFG = d
+    }
+    if (!dict_has(CFG, `theme`)) {
+        dict_set(CFG, `theme`, `system`)
+    }
+    if (!dict_has(CFG, `recent`)) {
+        dict_set(CFG, `recent`, list_new())
+    }
+    if (!dict_has(CFG, `last`)) {
+        dict_set(CFG, `last`, ``)
+    }
+}
+
+function save() :
+{
+    file_write(CFG_DIR + `/config.json`, json_stringify(CFG))
+}
+
+function theme_mode() :
+{
+    var any v = dict_get(CFG, `theme`)
+    if (type_of(v) == `string`) {
+        return to_string(v)
+    }
+    return `system`
+}
+
+function set_theme_mode(m) :
+{
+    dict_set(CFG, `theme`, m)
+    save()
+}
+
+function last_project() :
+{
+    var any v = dict_get(CFG, `last`)
+    if (type_of(v) == `string`) {
+        return to_string(v)
+    }
+    return ``
+}
+
+function recents() :
+{
+    var any v = dict_get(CFG, `recent`)
+    if (type_of(v) == `list`) {
+        return v
+    }
+    return list_new()
+}
+
+function add_recent(path) :
+{
+    var list r = recents()
+    var list out = list_new()
+    list_push(out, path)
+    for each (p in r)
+    {
+        if (to_string(p) != path && list_size(out) < 10) {
+            list_push(out, p)
+        }
+    }
+    dict_set(CFG, `recent`, out)
+    dict_set(CFG, `last`, path)
+    save()
+}

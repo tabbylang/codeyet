@@ -1,0 +1,13 @@
+// 看 tabs 的自动化树是否给出每个标签的 bounds（决定右键命中测试怎么做）
+use gui
+plugin_load(`json`)
+
+var int tabs = 0
+
+var int w = gui.window(`geom`, 400, 300)
+tabs = gui.tabs(w)
+var int p1 = gui.tab_add(tabs, `alpha.txt`)
+var int p2 = gui.tab_add(tabs, `beta-long.txt`)
+gui.pack(tabs, fill: `both`, expand: true)
+gui.update()
+print(json_stringify(gui.tree(tabs)))

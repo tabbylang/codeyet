@@ -1,0 +1,12 @@
+use gui
+
+var int win = gui.window(`repro menu`, 400, 300)
+var int m = gui.menu(win, `File`)
+gui.menu_item(m, `Item`, command: `noop`)
+gui.update()
+print(`DONE`)
+
+function noop(ev) :
+{
+    return 0
+}

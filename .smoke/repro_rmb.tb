@@ -1,0 +1,47 @@
+// 测试：右键点 listbox 某行 / tabs 某标签，会不会把选中移到那里
+use gui
+
+var int lb = 0
+var int tabs = 0
+
+function on_change(ev) :
+{
+    print(`EVENT kind=${dict_get(ev, \`kind\`)} arg=${dict_get(ev, \`arg\)}`)
+    return 0
+}
+
+var int w = gui.window(`ctx`, 400, 400)
+var list rows = list_new()
+list_push(rows, `row0`)
+list_push(rows, `row1`)
+list_push(rows, `row2`)
+lb = gui.listbox(w, items: rows, height: 5, command: `on_change`)
+gui.pack(lb, fill: `both`)
+tabs = gui.tabs(w, command: `on_change`)
+var int p1 = gui.tab_add(tabs, `tabA`)
+var int p2 = gui.tab_add(tabs, `tabB`)
+gui.pack(tabs, fill: `both`)
+gui.update()
+
+var int rowh = to_int(gui.get(lb, `row_height`))
+var int lbx = to_int(gui.get(lb, `x`))
+var int lby = to_int(gui.get(lb, `y`))
+print(`rowh=${rowh} lb=(${lbx},${lby})`)
+gui.inject(w, `click`, lbx + 10, lby + 2 * rowh + rowh / 2, ``, 3)
+gui.update()
+var list sel = gui.listbox_selection(lb)
+if (list_size(sel) > 0) {
+    print(`after rmb row2: sel0=` + to_string(list_get(sel, 0)))
+}
+if (list_size(sel) == 0) {
+    print(`after rmb row2: EMPTY selection`)
+}
+
+var int tx = to_int(gui.get(tabs, `x`))
+var int ty = to_int(gui.get(tabs, `y`))
+var int th = to_int(gui.get(tabs, `h`))
+print(`tabs=(${tx},${ty}) h=${th}`)
+gui.inject(w, `click`, tx + 100, ty + th / 2, ``, 3)
+gui.update()
+print(`after rmb near tab2: value=` + to_string(gui.get(tabs, `value`)))
+print(`DONE`)

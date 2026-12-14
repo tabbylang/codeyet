@@ -1,0 +1,22 @@
+// 验证：editable combobox 打字不触发执行，只有回车触发
+use gui
+
+var int c = 0
+var int win = 0
+
+function fired(ev) :
+{
+    print(`SUBMIT: ` + to_string(gui.get_value(c)))
+    return 0
+}
+
+win = gui.window(`combo`, 400, 200)
+c = gui.combobox(win, values: null, editable: true, width: 40, on_submit: `fired`)
+gui.pack(c, fill: `x`)
+gui.update()
+gui.act(c, `set_text`, `d`)
+gui.update()
+print(`after typing (no SUBMIT line should appear above)`)
+gui.act(c, `key`, `Return`)
+gui.update()
+print(`PROBE DONE`)

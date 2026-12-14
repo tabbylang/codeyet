@@ -1,0 +1,15 @@
+name=codeyet
+package=com.tabby.codeyet
+appid=
+version=0.1
+author=codeyet
+icon=
+main=main
+mod=main
+mod=cfgmod
+mod=explorer
+mod=editor
+mod=diffmod
+mod=termmod
+dep_path=../../Tabby/bin/stdlib
+dep=gui

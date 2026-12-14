@@ -1,0 +1,14 @@
+// tab_add 加第二个标签时，视觉选中会不会自动移到新标签？
+use gui
+var int w = gui.window(`t`, 400, 300)
+var int t = gui.tabs(w, command: `on_ch`)
+gui.pack(t, fill: `both`, expand: true)
+function on_ch(ev) :
+{
+    print(`change arg=` + to_string(dict_get(ev, `arg`)))
+    return 0
+}
+gui.tab_add(t, `page0`)
+gui.tab_add(t, `page1`)
+gui.update()
+print(`get_value after 2 tab_add = ` + to_string(gui.get_value(t)))

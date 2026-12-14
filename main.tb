@@ -1,0 +1,960 @@
+// main.tb — CodeYet：Tabby 写的 VSCode 风格小型 IDE
+//
+// 运行：  tabby main.tb            （或  tabby run main.manifest）
+// 布局：  左侧文件树 | 中部多标签编辑器 | 底部终端面板 | 底部状态栏
+//
+// 所有 gui 事件处理函数都定义在本模块（入口模块），子模块只持有控件与逻辑。
+
+use gui
+use cfgmod
+use explorer
+use editor
+use diffmod
+use termmod
+
+var int win = 0
+var int STATUS = 0
+var int stl = 0
+var int str_ = 0
+var int sbar = 0
+var int panel = 0
+var int col = 0
+var int nb = 0
+var bool side_on = true
+var bool panel_on = true
+var string PEND = ``
+
+// dialog shared handles
+var int D_ENT = 0
+var int D_LB = 0
+var string CONFIRM_MSG = ``
+
+// 右键菜单（弹窗菜单，项 command 照常按名字派发）
+var int TREE_MENU = 0
+var int TABS_MENU = 0
+
+// quick open state
+var list QALL = list_new()
+var list QPICK = list_new()
+
+function set_status_l(text) :
+{
+    gui.set_text(stl, text)
+}
+
+function set_status_r(text) :
+{
+    gui.set_text(str_, text)
+}
+
+function relayout() :
+{
+    gui.pack(STATUS, side: `bottom`, fill: `x`)
+    if (panel_on) {
+        gui.pack(panel, side: `bottom`, fill: `x`)
+    }
+    if (!panel_on) {
+        gui.forget(panel)
+    }
+    if (side_on) {
+        gui.pack(sbar, side: `left`, fill: `y`)
+    }
+    if (!side_on) {
+        gui.forget(sbar)
+    }
+    gui.pack(col, side: `left`, fill: `both`, expand: true)
+    gui.pack(stl, side: `left`, padx: 8, pady: 3)
+    gui.pack(str_, side: `right`, padx: 8, pady: 3)
+}
+
+function update_status() :
+{
+    if (editor.active_idx() < 0) {
+        set_status_r(``)
+        return 0
+    }
+    var list pos = editor.cursor_pos()
+    var string ln = `?`
+    var string cd = `?`
+    if (list_size(pos) >= 2) {
+        ln = to_string(to_int(list_get(pos, 0)) + 1)
+        cd = to_string(to_int(list_get(pos, 1)) + 1)
+    }
+    var string mod = ``
+    if (editor.active_modified()) {
+        mod = `  *已修改`
+    }
+    var string lang = str_upper(editor.active_lang())
+    if (lang == ``) {
+        lang = `TXT`
+    }
+    set_status_r(`行 ` + ln + ` 列 ` + cd + `   ` + lang + `   UTF-8` + mod)
+}
+
+function apply_theme() :
+{
+    var string mode = cfgmod.theme_mode()
+    if (mode == `dark`) {
+        gui.theme(dark: true)
+    }
+    if (mode == `light`) {
+        gui.theme(dark: false)
+    }
+    if (mode == `system`) {
+        gui.theme(dark: null)
+    }
+    editor.rehighlight()
+    return 0
+}
+
+// ---- 菜单命令 ------------------------------------------------------------------
+
+function m_new(ev) :
+{
+    var any name = gui.dialog(`新建文件（相对项目根目录）`, `dlg_input`, 480, 180, win)
+    if (name == null || to_string(name) == ``) {
+        return 0
+    }
+    var string path = to_string(name)
+    var string rootp = explorer.root()
+    if (rootp != `` && str_find(path, `:`) != 0) {
+        path = rootp + `/` + path
+    }
+    if (!file_exists(path)) {
+        file_write(path, ``)
+    }
+    editor.open_file(path)
+    explorer.refresh()
+    update_status()
+    return 0
+}
+
+function m_open(ev) :
+{
+    PEND = `open`
+    gui.file_dialog(win, `open`)
+}
+
+function m_folder(ev) :
+{
+    PEND = `folder`
+    gui.file_dialog(win, `folder`)
+}
+
+function m_save(ev) :
+{
+    if (editor.save_active()) {
+        set_status_r(`已保存`)
+    }
+    return 0
+}
+
+function m_saveas(ev) :
+{
+    if (editor.active_text() == 0) {
+        set_status_r(`没有打开的文件`)
+        return 0
+    }
+    PEND = `saveas`
+    gui.file_dialog(win, `save`)
+}
+
+function m_close(ev) :
+{
+    editor.close_active()
+    update_status()
+    return 0
+}
+
+function m_exit(ev) :
+{
+    gui.quit()
+    return 0
+}
+
+function m_undo(ev) :
+{
+    editor.edit_active(`undo`)
+    return 0
+}
+
+function m_redo(ev) :
+{
+    editor.edit_active(`redo`)
+    return 0
+}
+
+function m_selall(ev) :
+{
+    editor.edit_active(`select_all`)
+    return 0
+}
+
+function m_find(ev) :
+{
+    if (editor.active_text() == 0) {
+        set_status_r(`没有打开的文件`)
+        return 0
+    }
+    var any q = gui.dialog(`在当前文件查找（跳到第一个匹配）`, `dlg_input`, 480, 180, win)
+    if (q != null && to_string(q) != ``) {
+        if (!editor.find_jump(to_string(q))) {
+            set_status_r(`未找到 ` + to_string(q))
+        }
+    }
+    return 0
+}
+
+function m_quick(ev) :
+{
+    QALL = explorer.walk_files(3000)
+    if (list_size(QALL) == 0) {
+        set_status_r(`没有项目文件 — 先用「项目 > 打开项目文件夹」`)
+        return 0
+    }
+    var any p = gui.dialog(`快速打开（输入过滤，点击打开）`, `dlg_quick`, 520, 360, win)
+    if (p != null && to_string(p) != ``) {
+        editor.open_file(to_string(p))
+        update_status()
+    }
+    return 0
+}
+
+function m_sidebar(ev) :
+{
+    side_on = !side_on
+    relayout()
+    return 0
+}
+
+function m_panel(ev) :
+{
+    panel_on = !panel_on
+    relayout()
+    return 0
+}
+
+function m_dark(ev) :
+{
+    cfgmod.set_theme_mode(`dark`)
+    apply_theme()
+    return 0
+}
+
+function m_light(ev) :
+{
+    cfgmod.set_theme_mode(`light`)
+    apply_theme()
+    return 0
+}
+
+function m_sys(ev) :
+{
+    cfgmod.set_theme_mode(`system`)
+    apply_theme()
+    return 0
+}
+
+function m_refresh(ev) :
+{
+    explorer.refresh()
+    return 0
+}
+
+function m_recent(ev) :
+{
+    if (list_size(cfgmod.recents()) == 0) {
+        set_status_r(`没有最近项目`)
+        return 0
+    }
+    var any p = gui.dialog(`最近项目`, `dlg_recent`, 520, 300, win)
+    if (p != null && to_string(p) != `` && dir_exists(to_string(p))) {
+        explorer.open_root(to_string(p))
+        cfgmod.add_recent(to_string(p))
+        termmod.set_workdir(to_string(p))
+        termmod.start()
+        set_status_l(`项目: ` + to_string(p))
+    }
+    return 0
+}
+
+function pick_path() :
+{
+    var string p = explorer.selected_path()
+    if (p == ``) {
+        p = editor.active_path()
+    }
+    if (p == `` || !file_exists(p)) {
+        return ``
+    }
+    return p
+}
+
+function m_slot1(ev) :
+{
+    var string p = pick_path()
+    if (p == ``) {
+        set_status_r(`先选中一个文件（文件树里单击，或当前编辑的文件）`)
+        return 0
+    }
+    diffmod.set_slot(1, p)
+    note_diff_ready()
+    return 0
+}
+
+function m_slot2(ev) :
+{
+    var string p = pick_path()
+    if (p == ``) {
+        set_status_r(`先选中一个文件（文件树里单击，或当前编辑的文件）`)
+        return 0
+    }
+    diffmod.set_slot(2, p)
+    note_diff_ready()
+    return 0
+}
+
+function note_diff_ready() :
+{
+    if (diffmod.slot_ready()) {
+        set_status_r(`可以对比了：项目 > 打开对比视图`)
+    } else {
+        set_status_r(`已设一侧对比文件，还差另一侧`)
+    }
+}
+
+function m_diff(ev) :
+{
+    if (!diffmod.slot_ready()) {
+        set_status_r(`先用「设为对比左侧 / 右侧」各选一个文件`)
+        return 0
+    }
+    diffmod.open_diff()
+    return 0
+}
+
+function m_termfocus(ev) :
+{
+    if (!panel_on) {
+        panel_on = true
+        relayout()
+    }
+    termmod.focus_cmd()
+    return 0
+}
+
+function m_termclear(ev) :
+{
+    termmod.clear()
+    return 0
+}
+
+function m_termrestart(ev) :
+{
+    termmod.start()
+    return 0
+}
+
+function m_keys(ev) :
+{
+    gui.dialog(`键盘快捷键`, `dlg_keys`, 460, 300, win)
+    return 0
+}
+
+function m_about(ev) :
+{
+    gui.dialog(`关于 CodeYet`, `dlg_about`, 420, 200, win)
+    return 0
+}
+
+// ---- 事件处理 ------------------------------------------------------------------
+
+function on_key(ev) :
+{
+    var int mods = to_int(dict_get(ev, `mods`))
+    var string k = to_string(dict_get(ev, `key`))
+    if (k == ``) {
+        return 0
+    }
+    var bool ctrl = bit_and(mods, 0xC0) != 0
+    if (ctrl && k == `S`) {
+        m_save(null)
+        return 0
+    }
+    if (ctrl && k == `W`) {
+        m_close(null)
+        return 0
+    }
+    if (ctrl && k == `P`) {
+        m_quick(null)
+        return 0
+    }
+    if (ctrl && k == `F`) {
+        m_find(null)
+        return 0
+    }
+    if (ctrl && k == `B`) {
+        m_sidebar(null)
+        return 0
+    }
+    if (ctrl && k == `J`) {
+        m_panel(null)
+        return 0
+    }
+    if (ctrl && k == chr(96)) {
+        m_termfocus(null)
+        return 0
+    }
+    if (k == `F5`) {
+        m_refresh(null)
+    }
+    return 0
+}
+
+function on_file_dialog(ev) :
+{
+    var string st = to_string(dict_get(ev, `status`))
+    if (st != `ok`) {
+        return 0
+    }
+    var any plist = dict_get(ev, `paths`)
+    if (type_of(plist) != `list` || list_size(plist) == 0) {
+        return 0
+    }
+    var string p = to_string(list_get(plist, 0))
+    if (p == ``) {
+        return 0
+    }
+    if (PEND == `open`) {
+        editor.open_file(p)
+        update_status()
+    }
+    if (PEND == `saveas`) {
+        editor.save_as(p)
+        set_status_r(`已另存为 ` + p)
+    }
+    if (PEND == `folder`) {
+        explorer.open_root(p)
+        cfgmod.add_recent(p)
+        termmod.set_workdir(p)
+        termmod.start()
+        set_status_l(`项目: ` + p)
+    }
+}
+
+function on_tree_change(ev) :
+{
+    var int i = to_int(dict_get(ev, `arg`))
+    set_status_l(explorer.relpath(explorer.item_path(i)))
+}
+
+function on_tree_submit(ev) :
+{
+    var int i = to_int(dict_get(ev, `arg`))
+    if (explorer.toggle(i)) {
+        return 0
+    }
+    var string p = explorer.item_path(i)
+    if (p != ``) {
+        editor.open_file(p)
+        update_status()
+    }
+}
+
+function on_tabswitch(ev) :
+{
+    editor.switch_to(to_int(dict_get(ev, `arg`)))
+    update_status()
+}
+
+function on_ed_change(ev) :
+{
+    editor.rehighlight()
+    update_status()
+}
+
+function on_ed_select(ev) :
+{
+    update_status()
+}
+
+function on_term_run(ev) :
+{
+    var string cmd = to_string(gui.get_value(termmod.cmdh()))
+    if (cmd != ``) {
+        termmod.run(cmd)
+        gui.set_value(termmod.cmdh(), ``)
+        termmod.focus_cmd()
+    }
+    return 0
+}
+
+function idle_tick(ev) :
+{
+    editor.idle()
+    return 0
+}
+
+// ---- 右键菜单 ------------------------------------------------------------------
+
+// 右键命中测试由插件做：先对命中处做一次真实点击（把行/标签选中），
+// 再在指针处弹菜单；菜单项统一作用于「当前选中」。
+function on_tree_context(ev) :
+{
+    var int x = to_int(dict_get(ev, `x`))
+    var int y = to_int(dict_get(ev, `y`))
+    try {
+        gui.act_at(explorer.lb(), `click`, x, y)
+        gui.update()
+    } catch (e) {
+    }
+    if (explorer.selected_idx() < 0) {
+        return 0
+    }
+    var int lx = to_int(gui.get(explorer.lb(), `x`))
+    var int ly = to_int(gui.get(explorer.lb(), `y`))
+    gui.menu_post(TREE_MENU, lx + x, ly + y)
+    return 0
+}
+
+function on_tabs_context(ev) :
+{
+    var int x = to_int(dict_get(ev, `x`))
+    var int y = to_int(dict_get(ev, `y`))
+    if (y >= 40) {
+        return 0
+    }
+    try {
+        gui.act_at(nb, `click`, x, y)
+        gui.update()
+    } catch (e) {
+    }
+    if (editor.active_idx() < 0) {
+        return 0
+    }
+    var int nx = to_int(gui.get(nb, `x`))
+    var int ny = to_int(gui.get(nb, `y`))
+    gui.menu_post(TABS_MENU, nx + x, ny + y)
+    return 0
+}
+
+function cm_tree_open(ev) :
+{
+    var int i = explorer.selected_idx()
+    if (i < 0) {
+        return 0
+    }
+    if (explorer.item_kind(i) == `dir`) {
+        explorer.toggle(i)
+        return 0
+    }
+    var string p = explorer.item_path(i)
+    if (p != ``) {
+        editor.open_file(p)
+        update_status()
+    }
+    return 0
+}
+
+function cm_tree_toggle(ev) :
+{
+    explorer.toggle(explorer.selected_idx())
+    return 0
+}
+
+function cm_tree_rename(ev) :
+{
+    var string p = explorer.selected_path()
+    if (p == ``) {
+        return 0
+    }
+    CONFIRM_MSG = p
+    var any name = gui.dialog(`重命名「` + explorer.basename(p) + `」为（新名字）`, `dlg_input`, 520, 180, win)
+    if (name == null || to_string(name) == ``) {
+        return 0
+    }
+    var string np = explorer.parent_of(p) + `/` + to_string(name)
+    if (file_exists(np)) {
+        set_status_r(`不能重命名，目标已存在：` + np)
+        return 0
+    }
+    file_write_stream(np, file_read_stream(p))
+    file_delete(p)
+    editor.close_path(p)
+    explorer.refresh()
+    set_status_r(`已重命名为 ` + np)
+    return 0
+}
+
+function cm_tree_delete(ev) :
+{
+    var string p = explorer.selected_path()
+    if (p == `` || !file_exists(p)) {
+        return 0
+    }
+    CONFIRM_MSG = `删除文件 ` + p + ` ？`
+    var any ok = gui.dialog(`确认删除`, `dlg_confirm`, 460, 170, win)
+    if (ok == null || to_string(ok) != `yes`) {
+        return 0
+    }
+    file_delete(p)
+    editor.close_path(p)
+    explorer.refresh()
+    update_status()
+    return 0
+}
+
+function cm_tab_close_others(ev) :
+{
+    if (editor.active_idx() < 0) {
+        return 0
+    }
+    editor.close_others(editor.active_idx())
+    update_status()
+    return 0
+}
+
+function cm_tab_reload(ev) :
+{
+    var int t = editor.active_text()
+    var string p = editor.active_path()
+    if (t == 0 || p == `` || !file_exists(p)) {
+        return 0
+    }
+    gui.set_text(t, file_read(p))
+    gui.edit(t, `reset`)
+    gui.config(t, `modified`, false)
+    editor.rehighlight()
+    update_status()
+    return 0
+}
+
+function dlg_confirm(d) :
+{
+    var int lbl = gui.label(d, CONFIRM_MSG)
+    gui.pack(lbl, fill: `x`, padx: 12, pady: 12)
+    var int by = gui.button(d, `是`, command: `cm_confirm_yes`)
+    gui.pack(by, side: `left`, padx: 12, pady: 10)
+    var int bc = gui.button(d, `取消`, command: `dlg_close`)
+    gui.pack(bc, side: `right`, padx: 12, pady: 10)
+    gui.dialog_enter(d, `cm_confirm_yes`)
+}
+
+function cm_confirm_yes(ev) :
+{
+    gui.dialog_ok(dict_get(ev, `window`), `yes`)
+    return 0
+}
+
+// ---- 对话框构建 ----------------------------------------------------------------
+
+function dlg_input(d) :
+{
+    D_ENT = gui.entry(d, placeholder: `在这里输入`, width: 56, command: `dlg_input_ok`)
+    gui.pack(D_ENT, fill: `x`, padx: 12, pady: 12)
+    var int bok = gui.button(d, `确定`, command: `dlg_input_ok`)
+    gui.pack(bok, side: `bottom`, pady: 8)
+    gui.dialog_enter(d, `dlg_input_ok`)
+    gui.focus(D_ENT)
+}
+
+function dlg_input_ok(ev) :
+{
+    gui.dialog_ok(dict_get(ev, `window`), to_string(gui.get_value(D_ENT)))
+    return 0
+}
+
+function dlg_quick(d) :
+{
+    D_ENT = gui.entry(d, placeholder: `输入以过滤…`, width: 60,
+                      command: `dlg_quick_ok`, on_change: `dlg_quick_filter`)
+    gui.pack(D_ENT, fill: `x`, padx: 12, pady: 8)
+    D_LB = gui.listbox(d, height: 12, width: 60, command: `dlg_quick_pick`)
+    gui.pack(D_LB, fill: `both`, expand: true, padx: 12, pady: 4)
+    dlg_quick_filter(null)
+    gui.focus(D_ENT)
+}
+
+function dlg_quick_filter(ev) :
+{
+    var string q = str_lower(to_string(gui.get_value(D_ENT)))
+    QPICK = list_new()
+    var list labels = list_new()
+    for each (p in QALL)
+    {
+        var string ps = to_string(p)
+        if (q == `` || str_contains(str_lower(explorer.relpath(ps)), q) == 1) {
+            list_push(labels, explorer.relpath(ps))
+            list_push(QPICK, ps)
+        }
+    }
+    gui.listbox_set(D_LB, labels)
+    return 0
+}
+
+function dlg_quick_pick(ev) :
+{
+    var int i = to_int(dict_get(ev, `arg`))
+    var any p = list_get(QPICK, i)
+    if (type_of(p) != `notfound`) {
+        gui.dialog_ok(dict_get(ev, `window`), to_string(p))
+    }
+    return 0
+}
+
+function dlg_quick_ok(ev) :
+{
+    if (list_size(QPICK) > 0) {
+        gui.dialog_ok(dict_get(ev, `window`), to_string(list_get(QPICK, 0)))
+    }
+    return 0
+}
+
+function dlg_recent(d) :
+{
+    D_LB = gui.listbox(d, height: 12, width: 60, command: `dlg_recent_pick`)
+    gui.pack(D_LB, fill: `both`, expand: true, padx: 12, pady: 8)
+    gui.listbox_set(D_LB, cfgmod.recents())
+}
+
+function dlg_recent_pick(ev) :
+{
+    var int i = to_int(dict_get(ev, `arg`))
+    var any p = list_get(cfgmod.recents(), i)
+    if (type_of(p) != `notfound`) {
+        gui.dialog_ok(dict_get(ev, `window`), to_string(p))
+    }
+    return 0
+}
+
+function dlg_keys(d) :
+{
+    var int l0 = gui.label(d, `Ctrl+S 保存    Ctrl+W 关闭标签`)
+    gui.pack(l0, fill: `x`, padx: 12, pady: 3)
+    var int l1 = gui.label(d, `Ctrl+P 快速打开    Ctrl+F 查找`)
+    gui.pack(l1, fill: `x`, padx: 12, pady: 3)
+    var int l2 = gui.label(d, `Ctrl+B 侧边栏    Ctrl+J 终端面板`)
+    gui.pack(l2, fill: `x`, padx: 12, pady: 3)
+    var int l3 = gui.label(d, `Ctrl+` + chr(96) + ` 聚焦终端    F5 刷新文件树`)
+    gui.pack(l3, fill: `x`, padx: 12, pady: 3)
+    var int l4 = gui.label(d, `文件树/标签页/快速打开：右键弹菜单`)
+    gui.pack(l4, fill: `x`, padx: 12, pady: 3)
+    var int bk = gui.button(d, `关闭`, command: `dlg_close`)
+    gui.pack(bk, side: `bottom`, pady: 8)
+    gui.dialog_enter(d, `dlg_close`)
+}
+
+function dlg_about(d) :
+{
+    var int l0 = gui.label(d, `CodeYet — 用 Tabby (gui 插件) 写的迷你 IDE`)
+    gui.pack(l0, fill: `x`, padx: 12, pady: 4)
+    var int l1 = gui.label(d, `项目 / 菜单 / 主题 / 文件树 / 编辑 / diff / 本地终端`)
+    gui.pack(l1, fill: `x`, padx: 12, pady: 4)
+    var int ba = gui.button(d, `关闭`, command: `dlg_close`)
+    gui.pack(ba, side: `bottom`, pady: 8)
+    gui.dialog_enter(d, `dlg_close`)
+}
+
+function dlg_close(ev) :
+{
+    gui.dialog_cancel(dict_get(ev, `window`))
+    return 0
+}
+
+// ---- 构建 ----------------------------------------------------------------------
+
+win = gui.window(`CodeYet`, 1100, 720)
+
+STATUS = gui.frame(win)
+stl = gui.label(STATUS, `CodeYet`)
+str_ = gui.label(STATUS, ``)
+
+panel = gui.frame(win)
+termmod.init(panel, `on_term_run`)
+
+sbar = gui.frame(win)
+explorer.init(sbar, `on_tree_change`, `on_tree_submit`)
+
+col = gui.frame(win)
+nb = gui.tabs(col, command: `on_tabswitch`)
+gui.pack(nb, fill: `both`, expand: true)
+editor.init(nb, `on_ed_change`, `on_ed_select`)
+diffmod.init(nb)
+
+relayout()
+
+var int mf = gui.menu(win, `文件`)
+gui.menu_item(mf, `新建文件…`, command: `m_new`)
+gui.menu_item(mf, `打开文件…`, command: `m_open`)
+gui.menu_item(mf, `打开项目文件夹…`, command: `m_folder`)
+gui.menu_item(mf, `最近项目…`, command: `m_recent`)
+gui.menu_separator(mf)
+gui.menu_item(mf, `保存`, command: `m_save`)
+gui.menu_item(mf, `另存为…`, command: `m_saveas`)
+gui.menu_item(mf, `关闭标签`, command: `m_close`)
+gui.menu_separator(mf)
+gui.menu_item(mf, `退出`, command: `m_exit`)
+
+var int me_ = gui.menu(win, `编辑`)
+gui.menu_item(me_, `撤销`, command: `m_undo`)
+gui.menu_item(me_, `重做`, command: `m_redo`)
+gui.menu_item(me_, `全选`, command: `m_selall`)
+gui.menu_item(me_, `查找…`, command: `m_find`)
+
+var int mv_ = gui.menu(win, `视图`)
+gui.menu_item(mv_, `切换侧边栏`, command: `m_sidebar`)
+gui.menu_item(mv_, `切换终端面板`, command: `m_panel`)
+gui.menu_item(mv_, `快速打开…`, command: `m_quick`)
+gui.menu_separator(mv_)
+gui.menu_item(mv_, `暗色主题`, command: `m_dark`)
+gui.menu_item(mv_, `亮色主题`, command: `m_light`)
+gui.menu_item(mv_, `跟随系统`, command: `m_sys`)
+
+var int mp_ = gui.menu(win, `项目`)
+gui.menu_item(mp_, `刷新文件树`, command: `m_refresh`)
+gui.menu_separator(mp_)
+gui.menu_item(mp_, `设为对比左侧`, command: `m_slot1`)
+gui.menu_item(mp_, `设为对比右侧`, command: `m_slot2`)
+gui.menu_item(mp_, `打开对比视图`, command: `m_diff`)
+
+var int mt_ = gui.menu(win, `终端`)
+gui.menu_item(mt_, `聚焦命令行`, command: `m_termfocus`)
+gui.menu_item(mt_, `清屏`, command: `m_termclear`)
+gui.menu_item(mt_, `重启 Shell`, command: `m_termrestart`)
+
+var int mh_ = gui.menu(win, `帮助`)
+gui.menu_item(mh_, `快捷键…`, command: `m_keys`)
+gui.menu_item(mh_, `关于`, command: `m_about`)
+
+// 右键菜单：文件树与标签页（先真实点到命中项再弹菜单，菜单项作用于「当前选中」）
+TREE_MENU = gui.popup_menu(win)
+gui.menu_item(TREE_MENU, `打开`, command: `cm_tree_open`)
+gui.menu_item(TREE_MENU, `展开 / 折叠`, command: `cm_tree_toggle`)
+gui.menu_separator(TREE_MENU)
+gui.menu_item(TREE_MENU, `设为对比左侧`, command: `m_slot1`)
+gui.menu_item(TREE_MENU, `设为对比右侧`, command: `m_slot2`)
+gui.menu_item(TREE_MENU, `打开对比视图`, command: `m_diff`)
+gui.menu_separator(TREE_MENU)
+gui.menu_item(TREE_MENU, `重命名…`, command: `cm_tree_rename`)
+gui.menu_item(TREE_MENU, `删除…`, command: `cm_tree_delete`)
+
+TABS_MENU = gui.popup_menu(win)
+gui.menu_item(TABS_MENU, `关闭标签`, command: `m_close`)
+gui.menu_item(TABS_MENU, `关闭其他标签`, command: `cm_tab_close_others`)
+gui.menu_item(TABS_MENU, `从磁盘重新加载`, command: `cm_tab_reload`)
+gui.menu_separator(TABS_MENU)
+gui.menu_item(TABS_MENU, `打开对比视图`, command: `m_diff`)
+
+gui.on(win, `key`, `on_key`)
+gui.on(win, `file_dialog`, `on_file_dialog`)
+gui.on(explorer.lb(), `context`, `on_tree_context`)
+gui.on(nb, `context`, `on_tabs_context`)
+
+cfgmod.load()
+
+// 启动参数（对使用者也有用）：
+//   --project <目录>   打开项目    --open <文件>   打开文件到编辑器
+//   --diff <a> <b>     打开对比    --snapshot <png>  画一帧存盘后退出
+//   --theme dark|light|system      切换主题
+//   --no-shell         不启动终端 shell（自动化测试用）
+//   --cmtest           启动后自动右键文件树/标签页并触发一个菜单项（测试用）
+var list argv = args()
+var bool no_shell = false
+var bool cmtest = false
+var string snap_to = ``
+
+var string last = cfgmod.last_project()
+if (last != `` && dir_exists(last)) {
+    explorer.open_root(last)
+    termmod.set_workdir(last)
+    set_status_l(`项目: ` + last)
+}
+
+var int k = 0
+while (k < list_size(argv))
+{
+    var string a = to_string(list_get(argv, k))
+    if (a == `--no-shell`) {
+        no_shell = true
+    }
+    if (a == `--cmtest`) {
+        cmtest = true
+    }
+    if (a == `--theme` && k + 1 < list_size(argv)) {
+        cfgmod.set_theme_mode(to_string(list_get(argv, k + 1)))
+        k = k + 1
+    }
+    if (a == `--snapshot` && k + 1 < list_size(argv)) {
+        snap_to = to_string(list_get(argv, k + 1))
+        k = k + 1
+    }
+    if (a == `--project` && k + 1 < list_size(argv)) {
+        var string pp = to_string(list_get(argv, k + 1))
+        if (dir_exists(pp)) {
+            explorer.open_root(pp)
+            cfgmod.add_recent(pp)
+            termmod.set_workdir(pp)
+            set_status_l(`项目: ` + pp)
+        }
+        k = k + 1
+    }
+    if (a == `--open` && k + 1 < list_size(argv)) {
+        editor.open_file(to_string(list_get(argv, k + 1)))
+        k = k + 1
+    }
+    if (a == `--diff` && k + 2 < list_size(argv)) {
+        diffmod.set_slot(1, to_string(list_get(argv, k + 1)))
+        diffmod.set_slot(2, to_string(list_get(argv, k + 2)))
+        diffmod.open_diff()
+        k = k + 2
+    }
+    k = k + 1
+}
+
+apply_theme()
+
+if (!no_shell) {
+    termmod.start()
+}
+
+set_status_r(`Ctrl+P 快速打开 | 项目 > 打开项目文件夹`)
+
+gui.every(250, `idle_tick`)
+
+if (cmtest) {
+    gui.update()
+    var int lb2 = explorer.lb()
+    var int rh = to_int(gui.get(lb2, `row_height`))
+    gui.inject(win, `click`, to_int(gui.get(lb2, `x`)) + 30, to_int(gui.get(lb2, `y`)) + rh + rh / 2, ``, 3)
+    gui.update()
+    print(`CMTEST tree sel=` + explorer.selected_path())
+    gui.inject_key(win, `Down`)
+    gui.update()
+    gui.inject_key(win, `Return`)
+    gui.update()
+    print(`CMTEST tree menu done sel=` + explorer.selected_path())
+    try {
+        gui.act_at(nb, `click`, 10, 8)
+        gui.update()
+        print(`CMTEST act_at hit, get_value=` + to_string(gui.get_value(nb)))
+    } catch (e) {
+        print(`CMTEST act_at missed`)
+    }
+    gui.inject(win, `click`, to_int(gui.get(nb, `x`)) + 10, to_int(gui.get(nb, `y`)) + 8, ``, 3)
+    gui.update()
+    print(`CMTEST tabs sel=` + editor.active_path())
+    gui.inject_key(win, `Down`)
+    gui.update()
+    gui.inject_key(win, `Return`)
+    gui.update()
+    print(`CMTEST tabs menu done active=` + editor.active_path())
+}
+
+if (snap_to != ``) {
+    gui.update()
+    file_write_stream(snap_to, gui.snapshot(win))
+    print(`SNAP OK`)
+    gui.destroy(win)
+}
+
+gui.mainloop()

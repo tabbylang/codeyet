@@ -1,0 +1,63 @@
+// tb_smoke.tb — 冒烟测试：use gui / json 插件 / 控件 / 快照。用 offscreen 驱动跑。
+
+use gui
+plugin_load(`json`)
+
+var int win = gui.window(`smoke`, 420, 640)
+var int lb = gui.listbox(win, width: 24, height: 6, on_submit: `pick`)
+gui.pack(lb, fill: `both`, expand: true)
+var int ed = gui.textarea(win, text: `hello\nworld`, width: 40, height: 6, on_change: `changed`)
+gui.pack(ed, fill: `both`, expand: true)
+var int combo = gui.combobox(win, values: null, editable: true, width: 24, on_submit: `submitted`)
+gui.pack(combo, fill: `x`)
+var int nb = gui.tabs(win, command: `tabswitch`)
+gui.pack(nb, fill: `both`)
+var int p1 = gui.tab_add(nb, `A`)
+gui.pack(gui.label(p1, `page A`))
+
+var list names = list_new()
+list_push(names, `item one`)
+list_push(names, `item two`)
+gui.listbox_set(lb, names)
+gui.combobox_set(combo, names)
+gui.update()
+gui.act(lb, `select`, 0)
+gui.act(nb, `select`, 0)
+gui.update()
+
+var any j = json_parse(`{"a":[1,2],"b":"x"}`)
+print(`json: ` + json_stringify(j))
+
+var any t = gui.theme()
+print(`dark: ${dict_get(t, \`dark\`)}`)
+
+var int tid = gui.text_tag(ed, 0, 5, fg: `#f00`)
+print(`tag id: ${tid}`)
+
+gui.inject_key(win, `A`)
+gui.inject_key(win, `Return`)
+gui.update()
+
+file_write_stream(`smoke.png`, gui.snapshot(win))
+print(`SMOKE OK`)
+
+function pick(ev) :
+{
+    print(`pick: ${dict_get(ev, \`arg\)}`)
+    return 0
+}
+function changed(ev) :
+{
+    print(`changed`)
+    return 0
+}
+function submitted(ev) :
+{
+    print(`submitted: ${dict_get(ev, \`arg\)}`)
+    return 0
+}
+function tabswitch(ev) :
+{
+    print(`tabswitch`)
+    return 0
+}

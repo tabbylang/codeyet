@@ -1,0 +1,19 @@
+// tb_probe3.tb — 确认 key 事件 mods 的类型与 Ctrl 组合键的键名。
+use gui
+
+var int win = 0
+
+function onk(ev) :
+{
+    var any m = dict_get(ev, `mods`)
+    print(`key=${dict_get(ev, \`key\`)} modtype=${type_of(m)} modval=${m}`)
+    return 0
+}
+
+win = gui.window(`probe3`, 300, 200)
+gui.on(win, `key`, `onk`)
+gui.inject_key(win, `S`, `ctrl`)
+gui.inject_key(win, `P`, ``)
+gui.inject_key(win, `F`, `ctrl,shift`)
+gui.update()
+print(`PROBE3 OK`)
