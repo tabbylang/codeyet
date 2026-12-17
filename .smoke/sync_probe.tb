@@ -1,0 +1,43 @@
+// sync_probe.tb — 验证 textarea 行号槽 + scroll_y 读回 + 双栏镜像（滚轮驱动）
+use gui
+
+var string bigtext = ``
+for (var int i = 1; i <= 60; i = i + 1)
+{
+    if (bigtext != ``) {
+        bigtext = bigtext + `\n`
+    }
+    bigtext = bigtext + `行 ` + to_string(i)
+}
+
+var int win = gui.window(`sync probe`, 900, 400)
+var int t1 = gui.textarea(win, text: bigtext, width: 30, height: 10, wrap: `none`)
+var int t2 = gui.textarea(win, text: bigtext, width: 30, height: 10, wrap: `none`)
+gui.pack(t1, side: `left`, fill: `both`, expand: true)
+gui.pack(t2, side: `left`, fill: `both`, expand: true)
+gui.config(t1, `linenums`, `single`)
+gui.config(t2, `linenums`, `single`)
+var list nums = list_new()
+for (var int i = 1; i <= 60; i = i + 1) {
+    list_push(nums, i)
+}
+gui.text_linenums(t1, nums)
+gui.text_linenums(t2, nums)
+gui.update()
+
+// 在 t2 上滚 3 格 → t2 应滚动；t1 由「同步逻辑」拉齐（模拟 diffmod.sync 的推送）
+var int x = to_int(gui.get(t2, `x`)) + 60
+var int y = to_int(gui.get(t2, `y`)) + 100
+gui.inject_wheel(win, x, y, -3)
+gui.update()
+var int s2 = to_int(gui.get(t2, `scroll_y`))
+var int s1 = to_int(gui.get(t1, `scroll_y`))
+print(`after wheel t2: t1=` + to_string(s1) + ` t2=` + to_string(s2))
+if (s2 != s1) {
+    gui.config(t1, `scroll_y`, s2)
+    print(`after mirror: t1=` + to_string(to_int(gui.get(t1, `scroll_y`))) + ` t2=` + to_string(to_int(gui.get(t2, `scroll_y`))))
+}
+if (s2 == 0) {
+    print(`WARN: wheel 没滚动 t2（注入坐标或时序问题）`)
+}
+gui.destroy(win)

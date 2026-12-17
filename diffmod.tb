@@ -1,4 +1,13 @@
-// diffmod.tb — 逐行对比（LCS）+ 并排视图（主标签组里的一个标签页）
+// diffmod.tb — 并排对比视图（主标签组里的一个标签页）
+//
+// 行号用 textarea 自带的行号槽（linenums: single + text_linenums 逐行映射，
+// <=0 画空白），文本列只放内容；双栏逐行对齐，滚动由 sync() 轮询对齐
+// （main 的定时器驱动，滚轮/滚动条/键盘滚动都覆盖）。
+// 两条数据路，产出同一份六并行表（左文本/右文本/左行号/右行号/op）后交给 render：
+//   open_diff()        LCS 逐行对比（公共前后缀 + DP），全文件视图
+//   git_diff(root,p)   跑 `git diff HEAD` 解析 unified diff，只渲染 hunk；
+//                      未跟踪文件（git diff 不显示）按「全部是新增」渲染
+// 返回码：1 = 已渲染；0 = 失败（git 不可用/不在仓库/超时）；2 = 无差异可看
 
 use gui
 
@@ -12,6 +21,9 @@ var string BG_ADD_L = `#d7f2d8`
 var string BG_DEL_L = `#fbd0d0`
 var string BG_ADD = `#d7f2d8`
 var string BG_DEL = `#fbd0d0`
+
+// 已打开的对比视图 [{a, b, sa, sb}]；sa/sb = 上次对齐时两边的 scroll_y
+var list VIEWS = list_new()
 
 function init(nb) :
 {
@@ -42,21 +54,32 @@ function basename(p) :
     return to_string(list_get(parts, list_size(parts) - 1))
 }
 
-function pad(n, w) :
+function parent_of(p) :
 {
-    var string s = to_string(n)
-    while (str_len(s) < w) {
-        s = ` ` + s
+    var int last = -1
+    for (var int i = 0; i < str_len(p); i = i + 1)
+    {
+        if (str_char_at(p, i) == `/`) {
+            last = i
+        }
     }
-    return s
+    if (last < 0) {
+        return ``
+    }
+    return str_sub(p, 0, last)
 }
 
-// ops codes: 0 equal pair, 1 delete (left only), 2 add (right only)
-function open_diff() :
+function norm_path(p) :
 {
-    if (!slot_ready()) {
-        return 0
-    }
+    return str_replace_all(p, `\\`, `/`)
+}
+
+// ---- 渲染 --------------------------------------------------------------------
+// 六条并行表（逐行）：ltext/rtext 两侧文本（缺失一侧为空串）、
+// lnums/rnums 行号槽数字（<=0 = 空白）、ops（0 同、1 删、2 增）
+
+function render(title, ltext, rtext, lnums, rnums, ops) :
+{
     var any th = gui.theme()
     if (to_bool(dict_get(th, `dark`))) {
         BG_ADD = BG_ADD_D
@@ -64,6 +87,111 @@ function open_diff() :
     } else {
         BG_ADD = BG_ADD_L
         BG_DEL = BG_DEL_L
+    }
+    var list rA = list_new()
+    var list rB = list_new()
+    var string textA = ``
+    var string textB = ``
+    for (var int k = 0; k < list_size(ops); k = k + 1)
+    {
+        list_push(rA, str_byte_len(textA))
+        list_push(rB, str_byte_len(textB))
+        if (textA != ``) {
+            textA = textA + `\n`
+        }
+        if (textB != ``) {
+            textB = textB + `\n`
+        }
+        textA = textA + to_string(list_get(ltext, k))
+        textB = textB + to_string(list_get(rtext, k))
+    }
+    var int page = gui.tab_add(NB, title)
+    var int tA = gui.textarea(page, text: textA, width: 50, height: 20, wrap: `none`, readonly: true)
+    var int tB = gui.textarea(page, text: textB, width: 50, height: 20, wrap: `none`, readonly: true)
+    gui.grid(tA, row: 0, column: 0, sticky: `nsew`)
+    gui.grid(tB, row: 0, column: 1, sticky: `nsew`)
+    gui.grid_config(page, column: 0, weight: 1)
+    gui.grid_config(page, column: 1, weight: 1)
+    gui.grid_config(page, row: 0, weight: 1)
+    gui.config(tA, `linenums`, `single`)
+    gui.config(tB, `linenums`, `single`)
+    gui.text_linenums(tA, lnums)
+    gui.text_linenums(tB, rnums)
+    var list pages = gui.tab_pages(NB)
+    gui.tab_select(NB, list_size(pages) - 1)
+    paint_rows(tA, rA, ops, 1, textA)
+    paint_rows(tB, rB, ops, 2, textB)
+    var dict v = dict_new()
+    dict_set(v, `a`, tA)
+    dict_set(v, `b`, tB)
+    dict_set(v, `sa`, 0)
+    dict_set(v, `sb`, 0)
+    list_push(VIEWS, v)
+    return 1
+}
+
+// tag rows whose op equals `want` (1 = left side deleted, 2 = right side added)
+function paint_rows(t, starts, ops, want, text) :
+{
+    for (var int k = 0; k < list_size(starts); k = k + 1)
+    {
+        if (to_int(list_get(ops, k)) != want) {
+            continue
+        }
+        var int st = to_int(list_get(starts, k))
+        var int en = str_byte_len(text)
+        if (k + 1 < list_size(starts)) {
+            en = to_int(list_get(starts, k + 1)) - 1
+        }
+        if (want == 1) {
+            gui.text_tag(t, st, en, bg: BG_DEL)
+        } else {
+            gui.text_tag(t, st, en, bg: BG_ADD)
+        }
+    }
+    return 1
+}
+
+// 双栏滚动同步：这一轮谁动了就以谁为准拉齐另一边（推送后按实际值记账，
+// 空一侧滚不动、被 clamp 也不会来回弹）。控件已销毁就跳过这一票。
+function sync() :
+{
+    for (var int i = 0; i < list_size(VIEWS); i = i + 1)
+    {
+        var dict d = list_get(VIEWS, i)
+        var int a = to_int(dict_get(d, `a`))
+        var int b = to_int(dict_get(d, `b`))
+        var any ra = null
+        var any rb = null
+        try {
+            ra = gui.get(a, `scroll_y`)
+            rb = gui.get(b, `scroll_y`)
+        } catch (e) {
+            continue
+        }
+        var int sa = to_int(ra)
+        var int sb = to_int(rb)
+        if (sa != to_int(dict_get(d, `sa`))) {
+            if (sb != sa) {
+                gui.config(b, `scroll_y`, sa)
+            }
+        } else if (sb != to_int(dict_get(d, `sb`))) {
+            if (sa != sb) {
+                gui.config(a, `scroll_y`, sb)
+            }
+        }
+        dict_set(d, `sa`, to_int(gui.get(a, `scroll_y`)))
+        dict_set(d, `sb`, to_int(gui.get(b, `scroll_y`)))
+    }
+    return 0
+}
+
+// ---- LCS 对比（文件 ↔ 文件） --------------------------------------------------
+
+function open_diff() :
+{
+    if (!slot_ready()) {
+        return 0
     }
     var list a = file_lines(SLOT1)
     var list b = file_lines(SLOT2)
@@ -123,82 +251,28 @@ function open_diff() :
         list_push(aidx, n - s + k)
         list_push(bidx, m - s + k)
     }
-    // build side texts + per-row byte starts
-    var list rA = list_new()
-    var list rB = list_new()
-    var string textA = ``
-    var string textB = ``
-    var int rows = list_size(ops)
-    for (var int k = 0; k < rows; k = k + 1)
+    var list ltext = list_new()
+    var list rtext = list_new()
+    var list lnums = list_new()
+    var list rnums = list_new()
+    for (var int k = 0; k < list_size(ops); k = k + 1)
     {
         var int ai = to_int(list_get(aidx, k))
         var int bi = to_int(list_get(bidx, k))
-        var string la = ``
-        var string lb = ``
-        var int lan = 0
-        var int lbn = 0
+        list_push(ltext, ``)
+        list_push(rtext, ``)
+        list_push(lnums, 0)
+        list_push(rnums, 0)
         if (ai >= 0) {
-            la = to_string(list_get(a, ai))
-            lan = ai + 1
+            list_set(ltext, k, to_string(list_get(a, ai)))
+            list_set(lnums, k, ai + 1)
         }
         if (bi >= 0) {
-            lb = to_string(list_get(b, bi))
-            lbn = bi + 1
-        }
-        list_push(rA, str_byte_len(textA))
-        list_push(rB, str_byte_len(textB))
-        if (textA != ``) {
-            textA = textA + `\n`
-        }
-        if (textB != ``) {
-            textB = textB + `\n`
-        }
-        var string ga = pad(lan, 4)
-        var string gb = pad(lbn, 4)
-        if (ai < 0) {
-            ga = `    `
-        }
-        if (bi < 0) {
-            gb = `    `
-        }
-        textA = textA + ga + ` | ` + la
-        textB = textB + gb + ` | ` + lb
-    }
-    var string title = basename(SLOT1) + ` ↔ ` + basename(SLOT2)
-    var int page = gui.tab_add(NB, title)
-    var int tA = gui.textarea(page, text: textA, width: 50, height: 20, wrap: `none`, readonly: true)
-    var int tB = gui.textarea(page, text: textB, width: 50, height: 20, wrap: `none`, readonly: true)
-    gui.grid(tA, row: 0, column: 0, sticky: `nsew`)
-    gui.grid(tB, row: 0, column: 1, sticky: `nsew`)
-    gui.grid_config(page, column: 0, weight: 1)
-    gui.grid_config(page, column: 1, weight: 1)
-    gui.grid_config(page, row: 0, weight: 1)
-    var list pages = gui.tab_pages(NB)
-    gui.tab_select(NB, list_size(pages) - 1)
-    paint_rows(tA, rA, ops, 1, textA)
-    paint_rows(tB, rB, ops, 2, textB)
-    return 1
-}
-
-// tag rows whose op equals `want` (1 = left side deleted, 2 = right side added)
-function paint_rows(t, starts, ops, want, text) :
-{
-    for (var int k = 0; k < list_size(starts); k = k + 1)
-    {
-        if (to_int(list_get(ops, k)) != want) {
-            continue
-        }
-        var int st = to_int(list_get(starts, k))
-        var int en = str_byte_len(text)
-        if (k + 1 < list_size(starts)) {
-            en = to_int(list_get(starts, k + 1)) - 1
-        }
-        if (want == 1) {
-            gui.text_tag(t, st, en, bg: BG_DEL)
-        } else {
-            gui.text_tag(t, st, en, bg: BG_ADD)
+            list_set(rtext, k, to_string(list_get(b, bi)))
+            list_set(rnums, k, bi + 1)
         }
     }
+    render(basename(SLOT1) + ` ↔ ` + basename(SLOT2), ltext, rtext, lnums, rnums, ops)
     return 1
 }
 
@@ -278,5 +352,170 @@ function lcs_middle(a, b, p, an, bn, ops, ai, bi) :
         list_push(bi, p + j)
         j = j + 1
     }
+    return 1
+}
+
+// ---- git diff ------------------------------------------------------------------
+
+// p 在 root 之下时给出相对路径，否则空串
+function rel_to(root, p) :
+{
+    if (root != `` && str_find(p, root) == 0 && str_len(p) > str_len(root) + 1) {
+        return str_sub(p, str_len(root) + 1, str_len(p))
+    }
+    return ``
+}
+
+// 跑一次性 git 命令拿 stdout（process_wait 阻塞，git 很快，UI 卡一下可接受）。
+// 失败（起不了进程/超时/非零退出，如不在 git 仓库）返回 null。
+function run_git(dir, subcmd, rel) :
+{
+    var string cmdline = `git --no-pager -C "` + dir + `" ` + subcmd + ` "` + rel + `"`
+    var int h = new_process(cmdline)
+    if (h < 0) {
+        return null
+    }
+    var int code = process_wait(h, 15000)
+    if (code < 0) {
+        process_kill(h)
+        process_close(h)
+        return null
+    }
+    var string out = ``
+    if (code == 0) {
+        out = process_read(h)
+    }
+    process_close(h)
+    if (code != 0) {
+        return null
+    }
+    return out
+}
+
+// 解析单文件 unified diff 的 hunk（diff/index/mode/rename 等头行跳过）。
+// 行号从 hunk 头声明的起始行起走；`\ No newline` 标记行不产行。
+function parse_unified(out, ltext, rtext, lnums, rnums, ops) :
+{
+    var bool inhunk = false
+    var int onum = 0
+    var int nnum = 0
+    for each (raw in str_split(out, `\n`))
+    {
+        var string ln = raw
+        if (str_len(ln) > 0 && str_char_at(ln, str_len(ln) - 1) == `\r`) {
+            ln = str_sub(ln, 0, str_len(ln) - 1)
+        }
+        if (!inhunk) {
+            if (str_find(ln, `@@ -`) == 0) {
+                var list f = str_split(ln, ` `)
+                if (list_size(f) < 3) {
+                    continue
+                }
+                onum = head_num(to_string(list_get(f, 1)))
+                nnum = head_num(to_string(list_get(f, 2)))
+                inhunk = true
+            }
+            continue
+        }
+        if (ln == ``) {
+            continue
+        }
+        var string c = str_char_at(ln, 0)
+        if (c == ` `) {
+            var string s = str_sub(ln, 1, str_len(ln))
+            list_push(ltext, s)
+            list_push(rtext, s)
+            list_push(lnums, onum)
+            list_push(rnums, nnum)
+            list_push(ops, 0)
+            onum = onum + 1
+            nnum = nnum + 1
+        }
+        if (c == `-`) {
+            list_push(ltext, str_sub(ln, 1, str_len(ln)))
+            list_push(rtext, ``)
+            list_push(lnums, onum)
+            list_push(rnums, 0)
+            list_push(ops, 1)
+            onum = onum + 1
+        }
+        if (c == `+`) {
+            list_push(ltext, ``)
+            list_push(rtext, str_sub(ln, 1, str_len(ln)))
+            list_push(lnums, 0)
+            list_push(rnums, nnum)
+            list_push(ops, 2)
+            nnum = nnum + 1
+        }
+    }
+    return 1
+}
+
+// hunk 头字段 `-12,7` / `+12,9` 里的起始行号（无逗号就是整个数字）
+function head_num(f) :
+{
+    var string s = f
+    if (str_len(s) > 0) {
+        var string c = str_char_at(s, 0)
+        if (c == `-` || c == `+`) {
+            s = str_sub(s, 1, str_len(s))
+        }
+    }
+    var int comma = str_find(s, `,`)
+    if (comma > 0) {
+        s = str_sub(s, 0, comma)
+    }
+    return to_int(s)
+}
+
+// 打开 root（项目根，可空）之下 path 相对 HEAD 的 git diff。
+// root 拿不到或 path 不在 root 里时退而用文件所在目录（git 自己向上找仓库）。
+function git_diff(root, path) :
+{
+    var string p = norm_path(path)
+    if (!file_exists(p)) {
+        return 0
+    }
+    var string dir = root
+    var string rel = rel_to(root, p)
+    if (dir == `` || rel == ``) {
+        dir = parent_of(p)
+        rel = basename(p)
+    }
+    if (dir == `` || rel == ``) {
+        return 0
+    }
+    var list ltext = list_new()
+    var list rtext = list_new()
+    var list lnums = list_new()
+    var list rnums = list_new()
+    var list ops = list_new()
+    var any out = run_git(dir, `diff HEAD`, rel)
+    if (out == null) {
+        return 0
+    }
+    if (to_string(out) != ``) {
+        parse_unified(to_string(out), ltext, rtext, lnums, rnums, ops)
+    } else {
+        // 未跟踪文件 git diff 不显示：查 status，`??` 就按「全部是新增」画
+        var any st = run_git(dir, `status --porcelain`, rel)
+        if (st == null || str_find(to_string(st), `??`) != 0) {
+            return 2
+        }
+        var int k = 0
+        for each (ln in file_lines(p))
+        {
+            k = k + 1
+            list_push(ltext, ``)
+            list_push(rtext, to_string(ln))
+            list_push(lnums, 0)
+            list_push(rnums, k)
+            list_push(ops, 2)
+        }
+    }
+    if (list_size(ops) == 0) {
+        return 2
+    }
+    render(`HEAD ↔ ` + basename(p), ltext, rtext, lnums, rnums, ops)
     return 1
 }

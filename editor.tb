@@ -109,6 +109,8 @@ function open_file(path) :
     var int page = gui.tab_add(NB, basename(path))
     var int t = gui.textarea(page, text: file_read(path), width: 80, height: 24,
                              wrap: `none`, on_change: H_CHANGE)
+    // 行号用 textarea 自带的行号槽：不给映射就画缓冲区逻辑行号 1..n，编辑增删行自动跟随
+    gui.config(t, `linenums`, `single`)
     gui.on(t, `select`, H_SELECT)
     gui.pack(t, fill: `both`, expand: true)
     list_push(T_PATH, path)

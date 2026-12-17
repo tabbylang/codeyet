@@ -333,6 +333,23 @@ function m_diff(ev) :
     return 0
 }
 
+function m_gitdiff(ev) :
+{
+    var string p = pick_path()
+    if (p == ``) {
+        set_status_r(`先选中一个文件（文件树里单击，或当前编辑的文件）`)
+        return 0
+    }
+    var int rc = diffmod.git_diff(explorer.root(), p)
+    if (rc == 0) {
+        set_status_r(`git diff 失败：git 不可用，或该文件不在 git 仓库里`)
+    }
+    if (rc == 2) {
+        set_status_r(`与 HEAD 无差异（编辑器里未保存的内容不参与 git diff）`)
+    }
+    return 0
+}
+
 function m_termfocus(ev) :
 {
     if (!panel_on) {
@@ -492,6 +509,7 @@ function on_term_run(ev) :
 function idle_tick(ev) :
 {
     editor.idle()
+    diffmod.sync()
     return 0
 }
 
@@ -748,7 +766,7 @@ function dlg_about(d) :
 {
     var int l0 = gui.label(d, `CodeYet — 用 Tabby (gui 插件) 写的迷你 IDE`)
     gui.pack(l0, fill: `x`, padx: 12, pady: 4)
-    var int l1 = gui.label(d, `项目 / 菜单 / 主题 / 文件树 / 编辑 / diff / 本地终端`)
+    var int l1 = gui.label(d, `项目 / 菜单 / 主题 / 文件树 / 编辑 / diff / git diff / 本地终端`)
     gui.pack(l1, fill: `x`, padx: 12, pady: 4)
     var int ba = gui.button(d, `关闭`, command: `dlg_close`)
     gui.pack(ba, side: `bottom`, pady: 8)
@@ -816,6 +834,7 @@ gui.menu_separator(mp_)
 gui.menu_item(mp_, `设为对比左侧`, command: `m_slot1`)
 gui.menu_item(mp_, `设为对比右侧`, command: `m_slot2`)
 gui.menu_item(mp_, `打开对比视图`, command: `m_diff`)
+gui.menu_item(mp_, `Git 差异（选中/当前文件 vs HEAD）`, command: `m_gitdiff`)
 
 var int mt_ = gui.menu(win, `终端`)
 gui.menu_item(mt_, `聚焦命令行`, command: `m_termfocus`)
@@ -834,6 +853,7 @@ gui.menu_separator(TREE_MENU)
 gui.menu_item(TREE_MENU, `设为对比左侧`, command: `m_slot1`)
 gui.menu_item(TREE_MENU, `设为对比右侧`, command: `m_slot2`)
 gui.menu_item(TREE_MENU, `打开对比视图`, command: `m_diff`)
+gui.menu_item(TREE_MENU, `查看 Git 差异（vs HEAD）`, command: `m_gitdiff`)
 gui.menu_separator(TREE_MENU)
 gui.menu_item(TREE_MENU, `重命名…`, command: `cm_tree_rename`)
 gui.menu_item(TREE_MENU, `删除…`, command: `cm_tree_delete`)
@@ -844,6 +864,7 @@ gui.menu_item(TABS_MENU, `关闭其他标签`, command: `cm_tab_close_others`)
 gui.menu_item(TABS_MENU, `从磁盘重新加载`, command: `cm_tab_reload`)
 gui.menu_separator(TABS_MENU)
 gui.menu_item(TABS_MENU, `打开对比视图`, command: `m_diff`)
+gui.menu_item(TABS_MENU, `查看 Git 差异（vs HEAD）`, command: `m_gitdiff`)
 
 gui.on(win, `key`, `on_key`)
 gui.on(win, `file_dialog`, `on_file_dialog`)
@@ -854,7 +875,8 @@ cfgmod.load()
 
 // 启动参数（对使用者也有用）：
 //   --project <目录>   打开项目    --open <文件>   打开文件到编辑器
-//   --diff <a> <b>     打开对比    --snapshot <png>  画一帧存盘后退出
+//   --diff <a> <b>     打开对比    --gitdiff <文件> 打开该文件 vs HEAD 的 git 差异
+//   --snapshot <png>   画一帧存盘后退出
 //   --theme dark|light|system      切换主题
 //   --no-shell         不启动终端 shell（自动化测试用）
 //   --cmtest           启动后自动右键文件树/标签页并触发一个菜单项（测试用）
@@ -908,6 +930,18 @@ while (k < list_size(argv))
         diffmod.open_diff()
         k = k + 2
     }
+    if (a == `--gitdiff` && k + 1 < list_size(argv)) {
+        var string gp = diffmod.norm_path(to_string(list_get(argv, k + 1)))
+        if (!file_exists(gp)) {
+            print(`GITDIFF 文件不存在: ` + gp)
+        } else {
+            var int rc = diffmod.git_diff(explorer.root(), gp)
+            if (rc != 1) {
+                print(`GITDIFF rc=` + to_string(rc) + ` file=` + gp)
+            }
+        }
+        k = k + 1
+    }
     k = k + 1
 }
 
@@ -919,7 +953,7 @@ if (!no_shell) {
 
 set_status_r(`Ctrl+P 快速打开 | 项目 > 打开项目文件夹`)
 
-gui.every(250, `idle_tick`)
+gui.every(120, `idle_tick`)
 
 if (cmtest) {
     gui.update()
